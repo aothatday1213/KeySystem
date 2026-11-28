@@ -1,0 +1,2735 @@
+local HttpService      = game:GetService("HttpService")
+local CoreGui          = game:GetService("CoreGui")
+local TweenService     = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Players          = game:GetService("Players")
+local MarketplaceService = game:GetService("MarketplaceService")
+
+local CONFIG = {
+    KeyFileName = "KeySystemKey.txt",
+    Title       = "Key System",
+    Subtitle    = "Enter your key to continue",
+    Logo        = "rbxassetid://96510194465420",
+    Discord     = "",
+    Speed       = 1.7,
+    StatsFile   = "KeySystem_stats.json",
+    SettingsFile = "KeySystem_settings.json",
+    MaxAttempts = 3,
+    Cooldown    = 10,
+    SupportedGames = {},
+    Theme       = "Obsidian",
+    Blur        = true,
+    Shake       = true,
+    Parallax    = true,
+    KeySystem = {
+        SaveKey = true,
+        API = {},
+    },
+    Callback    = false,
+}
+
+local SPEED = CONFIG.Speed
+local function wt(t) return task.wait(t * SPEED) end
+local function dl(t, fn) return task.delay(t * SPEED, fn) end
+
+local ICONS = {
+    Glow   = "rbxassetid://8992230677",
+    Key    = "rbxassetid://96510194465420",
+    Submit = "rbxassetid://113692007244654",
+    Link   = "rbxassetid://114238209622913",
+    Close  = "rbxassetid://110786993356448",
+    Shadow = "rbxassetid://6014261993",
+    Discord = "rbxassetid://127255077587058",
+    Moon   = "rbxassetid://83380517901735",
+    Placeholder = "rbxassetid://74584987850498",
+}
+
+local State = {
+    isWhitelisted = false,
+    currentKey    = nil,
+    started       = false,
+    closed        = false,
+}
+
+local KeySystem = {}
+
+local STATS = { valid = 0, expired = 0, last = 0, log = {} }
+local function loadStats()
+    pcall(function()
+        if isfile and isfile(CONFIG.StatsFile) then
+            local d = HttpService:JSONDecode(readfile(CONFIG.StatsFile))
+            STATS.valid = tonumber(d.valid) or 0
+            STATS.expired = tonumber(d.expired) or 0
+            STATS.last = tonumber(d.last) or 0
+            if type(d.log) == "table" then
+                for _, e in ipairs(d.log) do
+                    if type(e) == "table" and e.t then
+                        STATS.log[#STATS.log + 1] = { t = tonumber(e.t) or 0, ok = e.ok and true or false, m = tostring(e.m or "") }
+                    end
+                end
+            end
+        end
+    end)
+end
+local function saveStats()
+    pcall(function() if writefile then writefile(CONFIG.StatsFile, HttpService:JSONEncode(STATS)) end end)
+end
+local function addLog(ok, msg)
+    table.insert(STATS.log, 1, { t = os.time(), ok = ok and true or false, m = tostring(msg or "") })
+    while #STATS.log > 20 do table.remove(STATS.log) end
+    saveStats()
+end
+
+local function safeCall(fn, ...)
+    local ok, res = pcall(fn, ...)
+    if ok then return res end
+    return nil
+end
+
+local function getHardwareId()
+    local hwid = safeCall(function() return gethwid() end)
+    if hwid then return tostring(hwid) end
+    local RbxAnalyticsService = game:GetService("RbxAnalyticsService")
+    local id = tostring(RbxAnalyticsService:GetClientId()):gsub("-", "")
+    return id
+end
+
+local function copyToClipboard(text)
+    if setclipboard then setclipboard(text)
+    elseif toclipboard then toclipboard(text) end
+end
+
+local function httpRequest(options)
+    local req = http_request or request or (syn and syn.request) or (http and http.request)
+    if not req then return nil, "Your executor has no HTTP support" end
+    local ok, res = pcall(req, options)
+    if not ok or type(res) ~= "table" then return nil, "Failed to connect to server" end
+    return res
+end
+
+local function decodeJSON(body)
+    local ok, data = pcall(function() return HttpService:JSONDecode(body) end)
+    if ok and type(data) == "table" then return data end
+    return nil
+end
+
+local function sdkLoader(url, setup)
+    local lib
+    return function()
+        if lib then return lib end
+        local ok, res = pcall(function()
+            local result = loadstring(game:HttpGet(url))()
+            assert(type(result) == "table")
+            if setup then setup(result) end
+            return result
+        end)
+        if ok then lib = res end
+        return lib
+    end
+end
+
+local SHA_K = {
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+}
+
+local function sha256(msg)
+    local band, bxor, bnot = bit32.band, bit32.bxor, bit32.bnot
+    local rrot, rshift = bit32.rrotate, bit32.rshift
+    local h = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 }
+    local bits = #msg * 8
+    msg = msg .. "\128" .. string.rep("\0", (55 - #msg) % 64) .. string.pack(">I4I4", math.floor(bits / 2 ^ 32), bits % 2 ^ 32)
+    local w = {}
+    for chunk = 1, #msg, 64 do
+        for i = 1, 16 do w[i] = string.unpack(">I4", msg, chunk + (i - 1) * 4) end
+        for i = 17, 64 do
+            local x, y = w[i - 15], w[i - 2]
+            local s0 = bxor(rrot(x, 7), rrot(x, 18), rshift(x, 3))
+            local s1 = bxor(rrot(y, 17), rrot(y, 19), rshift(y, 10))
+            w[i] = (w[i - 16] + s0 + w[i - 7] + s1) % 2 ^ 32
+        end
+        local a, b, c, d, e, f, g, hh = table.unpack(h)
+        for i = 1, 64 do
+            local S1 = bxor(rrot(e, 6), rrot(e, 11), rrot(e, 25))
+            local ch = bxor(band(e, f), band(bnot(e), g))
+            local t1 = (hh + S1 + ch + SHA_K[i] + w[i]) % 2 ^ 32
+            local S0 = bxor(rrot(a, 2), rrot(a, 13), rrot(a, 22))
+            local maj = bxor(band(a, b), band(a, c), band(b, c))
+            local t2 = (S0 + maj) % 2 ^ 32
+            hh, g, f, e, d, c, b, a = g, f, e, (d + t1) % 2 ^ 32, c, b, a, (t1 + t2) % 2 ^ 32
+        end
+        for i, v in ipairs({ a, b, c, d, e, f, g, hh }) do h[i] = (h[i] + v) % 2 ^ 32 end
+    end
+    return string.format(string.rep("%08x", 8), table.unpack(h))
+end
+
+local BUILDERS = {}
+
+BUILDERS.panda = function(entry)
+    local serviceId = tostring(entry.ServiceId or "")
+    assert(serviceId ~= "", "panda needs ServiceId")
+    local load = sdkLoader("https://secure.pandauth.com/pv4/lib", function(lib)
+        lib.configure({ serviceId = serviceId, kickOnDetect = false })
+    end)
+    local reasons = {
+        INVALID_KEY = { "Invalid key" },
+        NO_KEY = { "Key is empty" },
+        NO_SERVICE = { "Invalid Panda ServiceId", true },
+        RATE_LIMITED = { "Rate limited, try again later", true },
+        NETWORK = { "Network error", true },
+        NO_HTTP = { "Your executor has no HTTP support", true },
+        IDENTITY = { "Could not verify Panda server", true },
+        PROTOCOL = { "Panda protocol error", true },
+    }
+    return {
+        check = function(key)
+            local lib = load()
+            if not lib then return false, "Could not load Panda library", true end
+            local valid, reason
+            if type(lib.validateEx) == "function" then
+                valid, reason = lib.validateEx(key)
+            else
+                local result = lib.validate(key)
+                if type(result) == "table" then
+                    valid, reason = result.success, result.reason or result.error
+                end
+            end
+            if valid == true then return true end
+            local known = reasons[reason]
+            if known then return false, known[1], known[2] end
+            return false, tostring(reason or "Invalid key")
+        end,
+        link = function()
+            local lib = load()
+            if not lib then return nil, "Could not load Panda library" end
+            return lib.getKeyUrl()
+        end,
+    }
+end
+BUILDERS.pandaauth = BUILDERS.panda
+
+BUILDERS.platoboost = function(entry)
+    local service = tostring(entry.ServiceId or "")
+    local secret = tostring(entry.Secret or "")
+    assert(service ~= "" and secret ~= "", "platoboost needs ServiceId and Secret")
+    local host
+
+    local function getHost()
+        if host then return host end
+        for _, url in ipairs({ "https://api.platoboost.app", "https://api.platoboost.com", "https://api.platoboost.net" }) do
+            local res = httpRequest({ Url = url .. "/public/connectivity", Method = "GET" })
+            if res and (res.StatusCode == 200 or res.StatusCode == 429) then
+                host = url
+                return host
+            end
+        end
+        return "https://api.platoboost.app"
+    end
+
+    local function identifier() return sha256(getHardwareId()) end
+
+    local function send(path, body)
+        local res, err = httpRequest({
+            Url = getHost() .. path,
+            Method = body and "POST" or "GET",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = body and HttpService:JSONEncode(body) or nil,
+        })
+        if not res then return nil, err, true end
+        if res.StatusCode == 429 then return nil, "Rate limited, try again later", true end
+        local data = decodeJSON(res.Body)
+        if not data then return nil, "Invalid server response", true end
+        if data.success ~= true then
+            return nil, tostring(data.message or "Request failed"), res.StatusCode >= 500
+        end
+        return type(data.data) == "table" and data.data or {}
+    end
+
+    local function newNonce()
+        return (HttpService:GenerateGUID(false):gsub("-", ""))
+    end
+
+    local function signed(data, nonce)
+        return data.hash == sha256("true-" .. nonce .. "-" .. secret)
+    end
+
+    return {
+        check = function(key)
+            local nonce = newNonce()
+            local data, err, network = send(("/public/whitelist/%s?identifier=%s&key=%s&nonce=%s"):format(
+                service, identifier(), HttpService:UrlEncode(key), nonce))
+            if not data then return false, err, network end
+            if data.valid ~= true and key:sub(1, 4) == "KEY_" then
+                nonce = newNonce()
+                data, err, network = send("/public/redeem/" .. service,
+                    { identifier = identifier(), key = key, nonce = nonce })
+                if not data then return false, err, network end
+            end
+            if data.valid ~= true then return false, "Invalid key" end
+            if not signed(data, nonce) then return false, "Integrity check failed", true end
+            return true
+        end,
+        link = function()
+            local data, err = send("/public/start", { service = tonumber(service) or service, identifier = identifier() })
+            if not data then return nil, err end
+            return data.url
+        end,
+    }
+end
+
+BUILDERS.jnkie = function(entry)
+    assert(entry.Service and entry.Identifier, "jnkie needs Service and Identifier")
+    local load = sdkLoader("https://jnkie.com/sdk/library.lua", function(lib)
+        lib.service = entry.Service
+        lib.identifier = tostring(entry.Identifier)
+        lib.provider = entry.Provider or "Mixed"
+    end)
+    return {
+        check = function(key)
+            local lib = load()
+            if not lib then return false, "Could not load Junkie library", true end
+            local result = lib.check_key(key)
+            if type(result) ~= "table" then return false, "Invalid server response", true end
+            if result.valid == true or result.success == true
+                or result.message == "KEY_VALID" or result.message == "KEYLESS" then
+                return true
+            end
+            return false, tostring(result.error or result.message or "Invalid key")
+        end,
+        link = function()
+            local lib = load()
+            if not lib then return nil, "Could not load Junkie library" end
+            return lib.get_key_link()
+        end,
+    }
+end
+
+BUILDERS.custom = function(entry)
+    assert(type(entry.CheckKey) == "function", "custom needs a CheckKey function")
+    return { check = entry.CheckKey, link = entry.GetKeyLink }
+end
+
+local providers, keyURL = {}, ""
+
+local function setupProviders(cfg)
+    providers, keyURL = {}, tostring(cfg.URL or "")
+
+    local fixed = cfg.Key
+    if fixed ~= nil then
+        table.insert(providers, {
+            check = type(fixed) == "function" and fixed or function(key)
+                for _, k in ipairs(type(fixed) == "table" and fixed or { fixed }) do
+                    if key == tostring(k) then return true end
+                end
+                return false, "Invalid key"
+            end,
+        })
+    end
+
+    local list = cfg.API or {}
+    if list.Type then list = { list } end
+    for i, entry in ipairs(list) do
+        local builder = BUILDERS[tostring(entry.Type or ""):lower()]
+        local ok, provider = false, "unknown Type"
+        if builder then ok, provider = pcall(builder, entry) end
+        if ok then
+            table.insert(providers, provider)
+        else
+            warn(("[KeySystem] API[%d]: %s"):format(i, tostring(provider)))
+        end
+    end
+end
+
+local function validateKey(key)
+    if not key or key == "" then
+        return { success = false, message = "Key is empty" }
+    end
+    local message, network = "No key service configured", #providers == 0
+    for _, provider in ipairs(providers) do
+        local ok, valid, reason, isNetwork = pcall(provider.check, key)
+        if ok and valid == true then
+            return { success = true, message = "Key validated" }
+        end
+        message = ok and tostring(reason or "Invalid key") or "Key check failed"
+        network = network or not ok or isNetwork == true
+    end
+    return { success = false, message = message, network = network }
+end
+
+local function getKeyLink()
+    if keyURL ~= "" then return keyURL end
+    local reason = "No key link configured"
+    for _, provider in ipairs(providers) do
+        if provider.link then
+            local ok, url, err = pcall(provider.link)
+            if ok and type(url) == "string" and url ~= "" then return url end
+            reason = ok and tostring(err or "Could not get a link") or "Could not get a link"
+        end
+    end
+    return nil, reason
+end
+
+local bindHook
+local COLOR_PROPS = { BackgroundColor3 = true, TextColor3 = true, ImageColor3 = true, Color = true, PlaceholderColor3 = true }
+local function create(class, props, children)
+    local obj = Instance.new(class)
+    for k, v in pairs(props or {}) do
+        obj[k] = v
+        if bindHook and COLOR_PROPS[k] then bindHook(obj, k, v) end
+    end
+    for _, child in ipairs(children or {}) do child.Parent = obj end
+    return obj
+end
+
+local function tween(obj, info, props)
+    local t = TweenService:Create(obj, info, props)
+    t:Play()
+    return t
+end
+
+local function ti(time, style, dir)
+    return TweenInfo.new(time * SPEED, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out)
+end
+
+local T_FAST = ti(0.15, Enum.EasingStyle.Quad)
+
+local FREE = Color3.fromRGB(3, 5, 7)
+
+local THEME = {}
+local THEME_ORDER = { "Obsidian", "Ocean", "Sakura", "Ember", "Aurora", "Forest", "Sunset", "Cyber", "Royal", "Nord", "Mint", "Paper" }
+local THEMES = {}
+do
+    local RGB = Color3.fromRGB
+    local base = {
+        Background = RGB(10, 10, 10), Input = RGB(18, 18, 18), Card = RGB(23, 23, 23),
+        Btn2 = RGB(34, 34, 34), Btn2Hover = RGB(48, 48, 48), Stroke = RGB(46, 46, 46),
+        Text = RGB(255, 255, 255), TextSub = RGB(200, 200, 200), Muted = RGB(150, 150, 150),
+        Accent = RGB(255, 255, 255), Success = RGB(120, 210, 140), Danger = RGB(240, 120, 120),
+        Warn = RGB(240, 176, 108), Info = RGB(190, 190, 190), Dark = RGB(10, 10, 10),
+        Submit = RGB(238, 238, 238), SubmitHover = RGB(254, 254, 254), Glow = RGB(253, 253, 253),
+        GlowA = RGB(255, 255, 255), GlowB = RGB(190, 190, 190),
+        Confetti = { RGB(255, 255, 255), RGB(200, 200, 200), RGB(140, 140, 140), RGB(240, 176, 108), RGB(120, 210, 140) },
+    }
+    local function mk(o)
+        local t = {}
+        for k, v in pairs(base) do t[k] = v end
+        for k, v in pairs(o) do t[k] = v end
+        return t
+    end
+    THEMES.Obsidian = base
+    THEMES.Ocean = mk({
+        Background = RGB(8, 14, 18), Input = RGB(11, 20, 26), Card = RGB(14, 26, 33), Stroke = RGB(28, 48, 58),
+        Btn2 = RGB(22, 40, 50), Btn2Hover = RGB(32, 56, 68), Text = RGB(230, 244, 248), TextSub = RGB(170, 200, 210),
+        Muted = RGB(110, 140, 152), Accent = RGB(56, 200, 230), Info = RGB(150, 200, 215),
+        Success = RGB(110, 220, 170), Danger = RGB(245, 120, 130), Warn = RGB(245, 190, 110),
+        Submit = RGB(28, 150, 180), SubmitHover = RGB(44, 176, 208), Dark = RGB(255, 255, 255), Glow = RGB(80, 210, 240),
+        GlowA = RGB(110, 225, 250), GlowB = RGB(30, 130, 190),
+        Confetti = { RGB(56, 200, 230), RGB(150, 235, 250), RGB(255, 255, 255), RGB(110, 220, 170), RGB(28, 150, 180) },
+    })
+    THEMES.Sakura = mk({
+        Background = RGB(20, 13, 17), Input = RGB(26, 17, 22), Card = RGB(32, 21, 27), Stroke = RGB(52, 34, 43),
+        Btn2 = RGB(46, 30, 38), Btn2Hover = RGB(62, 42, 52), Text = RGB(248, 236, 241), TextSub = RGB(210, 185, 196),
+        Muted = RGB(150, 120, 134), Accent = RGB(255, 140, 180), Info = RGB(220, 180, 196),
+        Submit = RGB(240, 120, 165), SubmitHover = RGB(255, 150, 190), Dark = RGB(36, 14, 24), Glow = RGB(255, 170, 205),
+        GlowA = RGB(255, 180, 210), GlowB = RGB(220, 100, 160),
+        Confetti = { RGB(255, 140, 180), RGB(255, 200, 220), RGB(255, 255, 255), RGB(240, 176, 108), RGB(240, 120, 165) },
+    })
+    THEMES.Ember = mk({
+        Background = RGB(16, 11, 8), Input = RGB(22, 15, 10), Card = RGB(28, 19, 13), Stroke = RGB(50, 36, 26),
+        Btn2 = RGB(44, 30, 21), Btn2Hover = RGB(60, 42, 30), Text = RGB(250, 240, 230), TextSub = RGB(205, 185, 165),
+        Muted = RGB(145, 125, 106), Accent = RGB(255, 150, 60), Info = RGB(215, 190, 165), Warn = RGB(255, 205, 120),
+        Submit = RGB(230, 110, 30), SubmitHover = RGB(255, 140, 56), Dark = RGB(255, 255, 255), Glow = RGB(255, 170, 90),
+        GlowA = RGB(255, 190, 110), GlowB = RGB(220, 80, 30),
+        Confetti = { RGB(255, 150, 60), RGB(255, 205, 120), RGB(255, 255, 255), RGB(230, 110, 30), RGB(120, 210, 140) },
+    })
+    THEMES.Aurora = mk({
+        Background = RGB(13, 11, 22), Input = RGB(18, 15, 30), Card = RGB(23, 19, 38), Stroke = RGB(44, 38, 70),
+        Btn2 = RGB(36, 30, 58), Btn2Hover = RGB(50, 43, 80), Text = RGB(238, 236, 252), TextSub = RGB(190, 186, 220),
+        Muted = RGB(128, 122, 166), Accent = RGB(160, 140, 255), Info = RGB(190, 184, 230),
+        Success = RGB(110, 225, 190), Danger = RGB(255, 120, 150), Warn = RGB(250, 190, 120),
+        Submit = RGB(120, 96, 240), SubmitHover = RGB(146, 124, 255), Dark = RGB(255, 255, 255), Glow = RGB(170, 150, 255),
+        GlowA = RGB(110, 225, 190), GlowB = RGB(120, 90, 240),
+        Confetti = { RGB(160, 140, 255), RGB(210, 200, 255), RGB(255, 255, 255), RGB(110, 225, 190), RGB(120, 96, 240) },
+    })
+    THEMES.Forest = mk({
+        Background = RGB(9, 15, 12), Input = RGB(12, 21, 16), Card = RGB(15, 27, 21), Stroke = RGB(30, 52, 41),
+        Btn2 = RGB(24, 42, 33), Btn2Hover = RGB(34, 60, 47), Text = RGB(232, 246, 238), TextSub = RGB(178, 205, 190),
+        Muted = RGB(112, 142, 124), Accent = RGB(80, 220, 140), Info = RGB(160, 200, 176),
+        Success = RGB(130, 230, 170), Danger = RGB(240, 120, 120), Warn = RGB(240, 190, 110),
+        Submit = RGB(36, 160, 92), SubmitHover = RGB(52, 186, 112), Dark = RGB(255, 255, 255), Glow = RGB(100, 240, 160),
+        GlowA = RGB(120, 255, 180), GlowB = RGB(30, 170, 100),
+        Confetti = { RGB(80, 220, 140), RGB(160, 245, 190), RGB(255, 255, 255), RGB(240, 190, 110), RGB(36, 160, 92) },
+    })
+    THEMES.Sunset = mk({
+        Background = RGB(18, 11, 16), Input = RGB(25, 15, 22), Card = RGB(32, 19, 28), Stroke = RGB(56, 34, 48),
+        Btn2 = RGB(48, 29, 41), Btn2Hover = RGB(66, 41, 57), Text = RGB(252, 238, 238), TextSub = RGB(214, 184, 190),
+        Muted = RGB(156, 120, 132), Accent = RGB(255, 112, 92), Info = RGB(225, 185, 190),
+        Submit = RGB(240, 90, 110), SubmitHover = RGB(255, 120, 130), Dark = RGB(255, 255, 255), Glow = RGB(255, 150, 110),
+        GlowA = RGB(255, 150, 90), GlowB = RGB(220, 60, 140),
+        Confetti = { RGB(255, 112, 92), RGB(255, 190, 120), RGB(255, 255, 255), RGB(220, 60, 140), RGB(240, 90, 110) },
+    })
+    THEMES.Cyber = mk({
+        Background = RGB(6, 10, 8), Input = RGB(9, 16, 12), Card = RGB(12, 22, 16), Stroke = RGB(24, 56, 36),
+        Btn2 = RGB(18, 40, 28), Btn2Hover = RGB(26, 58, 40), Text = RGB(200, 255, 220), TextSub = RGB(150, 210, 175),
+        Muted = RGB(90, 140, 108), Accent = RGB(60, 255, 130), Info = RGB(140, 230, 170),
+        Success = RGB(120, 255, 170), Danger = RGB(255, 90, 110), Warn = RGB(255, 220, 90),
+        Submit = RGB(24, 200, 96), SubmitHover = RGB(46, 232, 122), Dark = RGB(4, 20, 10), Glow = RGB(60, 255, 140),
+        GlowA = RGB(60, 255, 140), GlowB = RGB(0, 170, 130),
+        Confetti = { RGB(60, 255, 130), RGB(180, 255, 210), RGB(255, 255, 255), RGB(255, 220, 90), RGB(24, 200, 96) },
+    })
+    THEMES.Royal = mk({
+        Background = RGB(10, 12, 26), Input = RGB(14, 17, 36), Card = RGB(18, 22, 46), Stroke = RGB(38, 46, 90),
+        Btn2 = RGB(30, 36, 74), Btn2Hover = RGB(42, 50, 100), Text = RGB(240, 242, 255), TextSub = RGB(186, 192, 230),
+        Muted = RGB(124, 132, 176), Accent = RGB(255, 200, 90), Info = RGB(196, 200, 235),
+        Success = RGB(120, 220, 170), Danger = RGB(255, 120, 140), Warn = RGB(255, 176, 92),
+        Submit = RGB(232, 176, 60), SubmitHover = RGB(250, 198, 86), Dark = RGB(30, 22, 6), Glow = RGB(255, 210, 110),
+        GlowA = RGB(255, 210, 110), GlowB = RGB(70, 90, 220),
+        Confetti = { RGB(255, 200, 90), RGB(255, 235, 170), RGB(255, 255, 255), RGB(110, 130, 255), RGB(232, 176, 60) },
+    })
+    THEMES.Nord = mk({
+        Background = RGB(16, 19, 25), Input = RGB(21, 25, 33), Card = RGB(26, 31, 41), Stroke = RGB(46, 54, 70),
+        Btn2 = RGB(38, 45, 59), Btn2Hover = RGB(52, 61, 80), Text = RGB(232, 236, 244), TextSub = RGB(184, 192, 208),
+        Muted = RGB(128, 138, 158), Accent = RGB(136, 192, 208), Info = RGB(176, 194, 210),
+        Success = RGB(163, 190, 140), Danger = RGB(208, 110, 120), Warn = RGB(235, 203, 139),
+        Submit = RGB(94, 129, 172), SubmitHover = RGB(118, 150, 194), Dark = RGB(255, 255, 255), Glow = RGB(143, 188, 230),
+        GlowA = RGB(143, 188, 230), GlowB = RGB(94, 129, 172),
+        Confetti = { RGB(136, 192, 208), RGB(190, 220, 235), RGB(255, 255, 255), RGB(235, 203, 139), RGB(163, 190, 140) },
+    })
+    THEMES.Mint = mk({
+        Background = RGB(244, 251, 248), Input = RGB(230, 242, 237), Card = RGB(237, 247, 242), Stroke = RGB(200, 224, 214),
+        Btn2 = RGB(222, 238, 231), Btn2Hover = RGB(206, 228, 218), Text = RGB(16, 40, 32), TextSub = RGB(60, 92, 80),
+        Muted = RGB(100, 132, 120), Accent = RGB(20, 150, 110), Info = RGB(70, 110, 96),
+        Success = RGB(22, 140, 80), Danger = RGB(200, 60, 70), Warn = RGB(196, 118, 24),
+        Submit = RGB(20, 110, 84), SubmitHover = RGB(14, 140, 104), Dark = RGB(250, 255, 252), Glow = RGB(40, 180, 140),
+        GlowA = RGB(60, 200, 160), GlowB = RGB(120, 220, 200),
+        Confetti = { RGB(20, 150, 110), RGB(120, 220, 190), RGB(16, 40, 32), RGB(196, 118, 24), RGB(22, 140, 80) },
+    })
+    THEMES.Paper = mk({
+        Background = RGB(250, 248, 244), Input = RGB(238, 235, 229), Card = RGB(244, 241, 236), Stroke = RGB(214, 209, 200),
+        Btn2 = RGB(230, 226, 219), Btn2Hover = RGB(216, 211, 202), Text = RGB(28, 26, 24), TextSub = RGB(80, 76, 70),
+        Muted = RGB(118, 112, 104), Accent = RGB(176, 84, 40), Info = RGB(96, 90, 82),
+        Success = RGB(28, 140, 80), Danger = RGB(200, 56, 56), Warn = RGB(190, 112, 20),
+        Submit = RGB(38, 34, 30), SubmitHover = RGB(18, 16, 14), Dark = RGB(255, 253, 250), Glow = RGB(190, 100, 56),
+        GlowA = RGB(220, 150, 100), GlowB = RGB(176, 84, 40),
+        Confetti = { RGB(176, 84, 40), RGB(220, 150, 100), RGB(38, 34, 30), RGB(190, 112, 20), RGB(28, 140, 80) },
+    })
+end
+local function loadTheme(name)
+    local th = THEMES[name] or THEMES.Obsidian
+    for k in pairs(THEME) do THEME[k] = nil end
+    for k, v in pairs(th) do THEME[k] = v end
+end
+
+local SETTINGS = {}
+local function loadSettings()
+    SETTINGS.theme = THEMES[CONFIG.Theme] and CONFIG.Theme or "Obsidian"
+    SETTINGS.remember, SETTINGS.blur = CONFIG.KeySystem.SaveKey ~= false, CONFIG.Blur
+    SETTINGS.shake, SETTINGS.parallax = CONFIG.Shake, CONFIG.Parallax
+    SETTINGS.speed = math.clamp(CONFIG.Speed, 0.6, 3)
+    pcall(function()
+        if isfile and isfile(CONFIG.SettingsFile) then
+            local d = HttpService:JSONDecode(readfile(CONFIG.SettingsFile))
+            if THEMES[d.theme] then SETTINGS.theme = d.theme end
+        end
+    end)
+    SPEED = SETTINGS.speed
+    T_FAST = ti(0.15, Enum.EasingStyle.Quad)
+    loadTheme(SETTINGS.theme)
+end
+local function saveSettings()
+    pcall(function() if writefile then writefile(CONFIG.SettingsFile, HttpService:JSONEncode(SETTINGS)) end end)
+end
+
+local ROLE_PREF = {
+    BackgroundColor3 = { "Background", "Input", "Card", "Btn2", "Btn2Hover", "Stroke", "Submit", "SubmitHover", "Success", "Danger", "Warn", "Muted", "Text", "Accent", "Glow", "Dark", "Info" },
+    TextColor3 = { "Text", "Muted", "Accent", "Success", "Danger", "Warn", "Dark", "Info", "TextSub" },
+    ImageColor3 = { "Accent", "Muted", "Text", "Glow", "Success", "Dark" },
+    Color = { "Stroke", "Glow", "Accent", "Muted", "Text", "Success", "Danger" },
+    PlaceholderColor3 = { "Muted" },
+}
+local BOUND = {}
+bindHook = function(obj, prop, v)
+    if typeof(v) ~= "Color3" then return end
+    for _, role in ipairs(ROLE_PREF[prop]) do
+        if THEME[role] == v then
+            if #BOUND > 800 then
+                for i = #BOUND, 1, -1 do if not BOUND[i][1].Parent then table.remove(BOUND, i) end end
+            end
+            BOUND[#BOUND + 1] = { obj, prop, role }
+            return
+        end
+    end
+end
+local DECOR_GRADS = {}
+local function applyThemeColors(name, t)
+    if not THEMES[name] then return end
+    local oa, ob = THEME.GlowA, THEME.GlowB
+    SETTINGS.theme = name
+    loadTheme(name)
+    saveSettings()
+    local info = TweenInfo.new(t * SPEED, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+    for i = #BOUND, 1, -1 do
+        local b = BOUND[i]
+        if not b[1].Parent then table.remove(BOUND, i)
+        else TweenService:Create(b[1], info, { [b[2]] = THEME[b[3]] }):Play() end
+    end
+    local na, nb = THEME.GlowA, THEME.GlowB
+    local d = Instance.new("NumberValue")
+    local conn = d.Changed:Connect(function(v)
+        local seq = ColorSequence.new(oa:Lerp(na, v), ob:Lerp(nb, v))
+        for _, g in ipairs(DECOR_GRADS) do if g.Parent then g.Color = seq end end
+    end)
+    local tw = TweenService:Create(d, info, { Value = 1 })
+    tw.Completed:Connect(function() conn:Disconnect(); d:Destroy() end)
+    tw:Play()
+end
+
+local function makeIcon(parent, size, image, color, position, anchor, withGlow)
+    local holder = create("Frame", {
+        Parent = parent, Size = UDim2.fromOffset(size, size),
+        Position = position, AnchorPoint = anchor or Vector2.new(0, 0),
+        BackgroundTransparency = 1, BorderSizePixel = 0,
+    })
+    if withGlow ~= false then
+        create("ImageLabel", {
+            Name = "iconglow", Parent = holder, AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(2.2, 2.2),
+            BackgroundTransparency = 1, Image = ICONS.Glow,
+            ImageColor3 = color, ImageTransparency = 0.88, ZIndex = 0,
+        })
+    end
+    local img = create("ImageLabel", {
+        Name = "iconimage", Parent = holder, Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1, Image = image, ImageColor3 = color, ZIndex = 2,
+    })
+    return holder, img
+end
+
+local function readSavedKey()
+    if not SETTINGS.remember then return nil end
+    if not isfile or not readfile then return nil end
+    local ok, data = pcall(function()
+        if isfile(CONFIG.KeyFileName) then return readfile(CONFIG.KeyFileName) end
+    end)
+    if ok and data and data ~= "" then return data end
+    return nil
+end
+
+local function saveKey(key)
+    if not SETTINGS.remember then return end
+    pcall(function()
+        if writefile then writefile(CONFIG.KeyFileName, key) end
+    end)
+end
+
+local function deleteSavedKey()
+    pcall(function()
+        if isfile and isfile(CONFIG.KeyFileName) and delfile then
+            delfile(CONFIG.KeyFileName)
+        end
+    end)
+end
+
+local function buildUI()
+    local parent = (gethui and safeCall(gethui)) or CoreGui
+
+    local old = parent:FindFirstChild("KeySystem_UI") or CoreGui:FindFirstChild("KeySystem_UI")
+    if old then old:Destroy() end
+
+    local gui = create("ScreenGui", {
+        Name = "KeySystem_UI", ResetOnSpawn = false, IgnoreGuiInset = true,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999,
+    })
+    if not pcall(function() gui.Parent = parent end) then
+        gui.Parent = CoreGui
+    end
+
+    local backdrop = create("Frame", {
+        Name = "Backdrop", Parent = gui, Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    })
+
+    local holder = create("Frame", {
+        Name = "Holder", Parent = gui, AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(0, 0),
+        BackgroundTransparency = 1,
+    })
+    local uiScale = create("UIScale", { Parent = holder, Scale = 1 })
+    local function updateScale()
+        local vp = gui.AbsoluteSize
+        uiScale.Scale = math.clamp(math.min(vp.X / 940, vp.Y / 400), 0.55, 1.15)
+    end
+    updateScale()
+    gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateScale)
+
+    local shadow = create("ImageLabel", {
+        Parent = holder, AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(1, 60, 1, 60),
+        BackgroundTransparency = 1, Image = ICONS.Shadow,
+        ImageColor3 = Color3.new(0, 0, 0), ImageTransparency = 1,
+        ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(49, 49, 450, 450),
+        ZIndex = 0,
+    })
+
+    local main = create("Frame", {
+        Name = "Main", Parent = holder, Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = THEME.Background, BorderSizePixel = 0,
+        ClipsDescendants = true, ZIndex = 1,
+    })
+    local mainCorner = create("UICorner", { CornerRadius = UDim.new(0, 36), Parent = main })
+    local mainStroke = create("UIStroke", {
+        Color = THEME.Stroke, Thickness = 1.2, Transparency = 1,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = main,
+    })
+
+    local decorGroup = create("CanvasGroup", {
+        Parent = main, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+        GroupTransparency = 1, ZIndex = 0,
+    })
+    local decorCorner = create("UICorner", { CornerRadius = UDim.new(0, 36), Parent = decorGroup })
+    local function decor(w, h, x, y, transp, rot)
+        local img = create("ImageLabel", {
+            Parent = decorGroup, AnchorPoint = Vector2.new(0.5, 0.5),
+            Size = UDim2.fromOffset(w, h), Position = UDim2.fromOffset(x, y),
+            BackgroundTransparency = 1, Image = ICONS.Glow,
+            ImageColor3 = Color3.fromRGB(254, 254, 254), ImageTransparency = transp,
+            ScaleType = Enum.ScaleType.Stretch,
+        })
+        DECOR_GRADS[#DECOR_GRADS + 1] = create("UIGradient", {
+            Rotation = rot,
+            Color = ColorSequence.new(THEME.GlowA, THEME.GlowB),
+            Parent = img,
+        })
+        return img
+    end
+    local decorA = decor(380, 150, 440, 20, 0.9, 90)
+    local decorB = decor(320, 130, 40, 310, 0.88, 270)
+    decor(260, 110, 230, 150, 0.94, 45)
+
+    for _ = 1, 14 do
+        task.spawn(function()
+            local sz = math.random(2, 4)
+            local d = create("Frame", {
+                Parent = decorGroup, AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(sz, sz),
+                BackgroundColor3 = THEME.Glow, BackgroundTransparency = 1, BorderSizePixel = 0,
+            })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = d })
+            task.wait(math.random() * 6)
+            while gui.Parent do
+                local x = math.random()
+                local dur = 6 + math.random() * 8
+                d.Position = UDim2.fromScale(x, 1.05)
+                d.BackgroundTransparency = 1
+                tween(d, TweenInfo.new(dur, Enum.EasingStyle.Linear), {
+                    Position = UDim2.fromScale(x + (math.random() - 0.5) * 0.2, -0.05),
+                })
+                tween(d, TweenInfo.new(dur * 0.2, Enum.EasingStyle.Sine), { BackgroundTransparency = 0.7 })
+                task.wait(dur * 0.8)
+                tween(d, TweenInfo.new(dur * 0.2, Enum.EasingStyle.Sine), { BackgroundTransparency = 1 })
+                task.wait(dur * 0.2)
+            end
+        end)
+    end
+
+    local introLogo = create("ImageLabel", {
+        Parent = main, AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(0, 0),
+        BackgroundTransparency = 1, Image = CONFIG.Logo, ImageColor3 = THEME.Accent,
+        ImageTransparency = 1, ScaleType = Enum.ScaleType.Fit, ZIndex = 5,
+    })
+
+    local W, H, PW = 440, 320, 240
+    local content = create("Frame", {
+        Parent = main, Position = UDim2.fromOffset(0, 0), Size = UDim2.fromOffset(W, H),
+        BackgroundTransparency = 1, ZIndex = 2,
+    })
+
+    local sections = {}
+    local function section(x, y, w, h)
+        local g = create("CanvasGroup", {
+            Parent = content, Position = UDim2.fromOffset(x, y + 14),
+            Size = UDim2.fromOffset(w, h), BackgroundTransparency = 1,
+            GroupTransparency = 1,
+        })
+        table.insert(sections, { group = g, base = UDim2.fromOffset(x, y) })
+        return g
+    end
+
+    local header = section(0, 0, W, 94)
+    header.Active = true
+
+    local logoBox = create("Frame", {
+        Parent = header, Position = UDim2.fromOffset(26, 24), Size = UDim2.fromOffset(48, 48),
+        BackgroundColor3 = THEME.Card, BorderSizePixel = 0,
+    })
+    create("UICorner", { CornerRadius = UDim.new(0, 14), Parent = logoBox })
+    create("UIStroke", { Color = THEME.Stroke, Thickness = 1, Parent = logoBox })
+    local logoScale = create("UIScale", { Parent = logoBox })
+    local logoGlow = create("ImageLabel", {
+        Parent = header, AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromOffset(50, 48), Size = UDim2.fromOffset(120, 120),
+        BackgroundTransparency = 1, Image = ICONS.Glow,
+        ImageColor3 = THEME.Glow, ImageTransparency = 0.9, ZIndex = 0,
+    })
+    create("ImageLabel", {
+        Parent = logoBox, AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(28, 28),
+        BackgroundTransparency = 1, Image = CONFIG.Logo, ImageColor3 = THEME.Accent,
+        ScaleType = Enum.ScaleType.Fit,
+    })
+
+    local titleLabel = create("TextLabel", {
+        Parent = header, Position = UDim2.fromOffset(90, 25), Size = UDim2.new(1, -160, 0, 24),
+        BackgroundTransparency = 1, Text = CONFIG.Title, TextColor3 = THEME.Text,
+        TextSize = 20, Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+    })
+
+    local subtitleLabel = create("TextLabel", {
+        Parent = header, Position = UDim2.fromOffset(90, 51), Size = UDim2.new(1, -160, 0, 16),
+        BackgroundTransparency = 1, Text = CONFIG.Subtitle, TextColor3 = THEME.Muted,
+        TextSize = 12, Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+    })
+
+    do
+        local g = create("UIGradient", {
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(165, 165, 165)),
+                ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(165, 165, 165)),
+            }),
+            Offset = Vector2.new(-1, 0), Parent = titleLabel,
+        })
+        task.spawn(function()
+            wt(2)
+            while gui.Parent do
+                g.Offset = Vector2.new(-1, 0)
+                tween(g, ti(1.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Offset = Vector2.new(1, 0) })
+                wt(5)
+            end
+        end)
+    end
+
+    local closeBtn = create("TextButton", {
+        Parent = header, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -16, 0, 16),
+        Size = UDim2.fromOffset(28, 28), BackgroundColor3 = THEME.Card,
+        BackgroundTransparency = 1, Text = "", AutoButtonColor = false, BorderSizePixel = 0,
+    })
+    create("UICorner", { CornerRadius = UDim.new(0, 8), Parent = closeBtn })
+    local _, closeImg = makeIcon(closeBtn, 12, ICONS.Close, THEME.Muted,
+        UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5), false)
+    closeBtn.MouseEnter:Connect(function()
+        tween(closeBtn, T_FAST, { BackgroundTransparency = 0 })
+        tween(closeImg, T_FAST, { ImageColor3 = THEME.Text })
+    end)
+    closeBtn.MouseLeave:Connect(function()
+        tween(closeBtn, T_FAST, { BackgroundTransparency = 1 })
+        tween(closeImg, T_FAST, { ImageColor3 = THEME.Muted })
+    end)
+
+    local moonBtn = create("TextButton", {
+        Parent = header, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -50, 0, 16),
+        Size = UDim2.fromOffset(28, 28), BackgroundColor3 = THEME.Card,
+        BackgroundTransparency = 1, Text = "", AutoButtonColor = false, BorderSizePixel = 0,
+    })
+    create("UICorner", { CornerRadius = UDim.new(0, 8), Parent = moonBtn })
+    local moonHolder, moonImg = makeIcon(moonBtn, 13, ICONS.Moon, THEME.Muted,
+        UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5), false)
+    moonBtn.MouseEnter:Connect(function()
+        tween(moonBtn, T_FAST, { BackgroundTransparency = 0 })
+        tween(moonImg, T_FAST, { ImageColor3 = THEME.Text })
+    end)
+    moonBtn.MouseLeave:Connect(function()
+        tween(moonBtn, T_FAST, { BackgroundTransparency = 1 })
+        tween(moonImg, T_FAST, { ImageColor3 = THEME.Muted })
+    end)
+
+    local tip = create("TextLabel", {
+        Parent = main, AnchorPoint = Vector2.new(1, 0), Size = UDim2.fromOffset(0, 22),
+        AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = THEME.Card, BackgroundTransparency = 1,
+        TextTransparency = 1, Text = "", TextColor3 = THEME.Text, TextSize = 11,
+        Font = Enum.Font.GothamMedium, BorderSizePixel = 0, ZIndex = 30,
+    })
+    create("UICorner", { CornerRadius = UDim.new(0, 7), Parent = tip })
+    create("UIPadding", { PaddingLeft = UDim.new(0, 9), PaddingRight = UDim.new(0, 9), Parent = tip })
+    local tipStroke = create("UIStroke", { Color = THEME.Stroke, Thickness = 1, Transparency = 1, Parent = tip })
+    local function attachTip(btn, getText)
+        btn.MouseEnter:Connect(function()
+            tip.Text = getText()
+            local p = (btn.AbsolutePosition - main.AbsolutePosition) / uiScale.Scale
+            local s = btn.AbsoluteSize / uiScale.Scale
+            tip.Position = UDim2.fromOffset(p.X + s.X, p.Y + s.Y + 12)
+            tween(tip, ti(0.25), { BackgroundTransparency = 0.05, TextTransparency = 0,
+                Position = UDim2.fromOffset(p.X + s.X, p.Y + s.Y + 6) })
+            tween(tipStroke, ti(0.25), { Transparency = 0 })
+        end)
+        btn.MouseLeave:Connect(function()
+            tween(tip, ti(0.15), { BackgroundTransparency = 1, TextTransparency = 1 })
+            tween(tipStroke, ti(0.15), { Transparency = 1 })
+        end)
+    end
+    attachTip(closeBtn, function() return "Close" end)
+    attachTip(moonBtn, function() return "Themes" end)
+
+    local S = { pieces = {}, page = 1, dt = 1 / 60 }
+    local sideOpen, tabShown, setSide = false, false, nil
+    local GAP = 8
+    local CLOSED_X = W - PW - 4
+    local function handlePos(open)
+        return UDim2.new(1, open and (GAP + PW + 6) or 6, 0.5, 0)
+    end
+
+    local sideBtn = create("TextButton", {
+        Parent = holder, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(1, -6, 0.5, 0),
+        Size = UDim2.fromOffset(26, 78), BackgroundColor3 = THEME.Card, BackgroundTransparency = 1,
+        Text = "", AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 9,
+    })
+    create("UICorner", { CornerRadius = UDim.new(0, 13), Parent = sideBtn })
+    local tabStroke = create("UIStroke", { Color = THEME.Stroke, Thickness = 1, Transparency = 1, Parent = sideBtn })
+    local tabScale = create("UIScale", { Parent = sideBtn })
+    local tabGlow = create("ImageLabel", {
+        Parent = sideBtn, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromScale(3.2, 2), BackgroundTransparency = 1, Image = ICONS.Glow,
+        ImageColor3 = THEME.Glow, ImageTransparency = 1, ZIndex = 8,
+    })
+    local tabArrow = create("TextLabel", {
+        Parent = sideBtn, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(22, 40), BackgroundTransparency = 1, Text = "›", TextSize = 22,
+        TextColor3 = THEME.Muted, TextTransparency = 1, Font = Enum.Font.GothamBold, ZIndex = 10,
+    })
+    local function tabShow()
+        tabShown = true
+        sideBtn.Position = UDim2.new(1, -6, 0.5, 0)
+        tween(sideBtn, ti(0.7, Enum.EasingStyle.Back), { Position = handlePos(sideOpen), BackgroundTransparency = 0 })
+        tween(tabStroke, ti(0.5), { Transparency = 0 })
+        tween(tabArrow, ti(0.5), { TextTransparency = 0 })
+        tween(tabGlow, ti(0.8), { ImageTransparency = 0.9 })
+    end
+    local function tabHide()
+        tabShown = false
+        if S.collapse then S.collapse() end
+        if S.closeThemes then S.closeThemes() end
+        tween(sideBtn, ti(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
+            { Position = UDim2.new(1, -6, 0.5, 0), BackgroundTransparency = 1 })
+        tween(tabStroke, ti(0.3), { Transparency = 1 })
+        tween(tabArrow, ti(0.3), { TextTransparency = 1 })
+        tween(tabGlow, ti(0.3), { ImageTransparency = 1 })
+    end
+    sideBtn.MouseEnter:Connect(function()
+        if not tabShown then return end
+        tween(sideBtn, ti(0.3, Enum.EasingStyle.Back), { Size = UDim2.fromOffset(32, 78), BackgroundColor3 = THEME.Btn2 })
+        tween(tabStroke, T_FAST, { Color = THEME.Muted })
+        tween(tabArrow, T_FAST, { TextColor3 = THEME.Text })
+        tween(tabGlow, T_FAST, { ImageTransparency = 0.8 })
+    end)
+    sideBtn.MouseLeave:Connect(function()
+        tween(sideBtn, ti(0.3, Enum.EasingStyle.Quint), { Size = UDim2.fromOffset(26, 78), BackgroundColor3 = THEME.Card })
+        tween(tabStroke, T_FAST, { Color = THEME.Stroke })
+        tween(tabArrow, T_FAST, { TextColor3 = THEME.Muted })
+        tween(tabScale, T_FAST, { Scale = 1 })
+        if tabShown then tween(tabGlow, T_FAST, { ImageTransparency = 0.9 }) end
+    end)
+    sideBtn.MouseButton1Down:Connect(function() tween(tabScale, ti(0.08, Enum.EasingStyle.Quad), { Scale = 0.9 }) end)
+    sideBtn.MouseButton1Up:Connect(function() tween(tabScale, ti(0.35, Enum.EasingStyle.Back), { Scale = 1 }) end)
+
+    task.spawn(function()
+        local dir = 1
+        while gui.Parent do
+            if tabShown and not sideOpen and not S.sideBusy then
+                tween(tabArrow, ti(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+                    { Position = UDim2.new(0.5, dir * 2, 0.5, 0) })
+                tween(tabGlow, ti(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+                    { ImageTransparency = dir == 1 and 0.82 or 0.93 })
+                dir = -dir
+            end
+            wt(0.75)
+        end
+    end)
+
+    create("Frame", {
+        Parent = header, Position = UDim2.new(0, 26, 1, -2), Size = UDim2.new(1, -52, 0, 1),
+        BackgroundColor3 = THEME.Stroke, BorderSizePixel = 0,
+    })
+
+    local inputG = section(0, 108, W, 74)
+    create("TextLabel", {
+        Parent = inputG, Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -56, 0, 14),
+        BackgroundTransparency = 1, Text = "License key", TextColor3 = THEME.Muted,
+        TextSize = 11, Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Left,
+    })
+
+    local keyBoxFrame = create("Frame", {
+        Parent = inputG, Position = UDim2.fromOffset(28, 22), Size = UDim2.new(1, -56, 0, 48),
+        BackgroundColor3 = THEME.Input, BorderSizePixel = 0, ClipsDescendants = true,
+    })
+    create("UICorner", { CornerRadius = UDim.new(0, 10), Parent = keyBoxFrame })
+    local keyStroke = create("UIStroke", {
+        Color = THEME.Stroke, Thickness = 1, Parent = keyBoxFrame,
+    })
+    local keyIconHolder = makeIcon(keyBoxFrame, 16, ICONS.Key, THEME.Muted, UDim2.new(0, 14, 0.5, 0), Vector2.new(0, 0.5))
+    local keyIconScale = create("UIScale", { Parent = keyIconHolder })
+
+    local sweepTrack = create("Frame", {
+        Parent = keyBoxFrame, Position = UDim2.new(0, 10, 1, -2), Size = UDim2.new(1, -20, 0, 2),
+        BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 4,
+    })
+    local sweepBar = create("Frame", {
+        Parent = sweepTrack, Position = UDim2.fromScale(-0.4, 0), Size = UDim2.fromScale(0.4, 1),
+        BackgroundColor3 = THEME.Accent, BackgroundTransparency = 1, BorderSizePixel = 0,
+    })
+    create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = sweepBar })
+    create("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.5, 0),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+        Parent = sweepBar,
+    })
+
+    local keyBox = create("TextBox", {
+        Parent = keyBoxFrame, Position = UDim2.fromOffset(44, 0), Size = UDim2.new(1, -130, 1, 0),
+        BackgroundTransparency = 1, Text = "", PlaceholderText = "Enter your key here...",
+        PlaceholderColor3 = THEME.Muted, TextColor3 = THEME.Text, TextSize = 13,
+        Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd, ClearTextOnFocus = false,
+    })
+
+    local clearBtn = create("TextButton", {
+        Parent = keyBoxFrame, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0),
+        Size = UDim2.fromOffset(22, 22), BackgroundColor3 = THEME.Btn2, BackgroundTransparency = 1,
+        Text = "×", TextSize = 16, TextColor3 = THEME.Muted, TextTransparency = 1,
+        Font = Enum.Font.GothamBold, AutoButtonColor = false, ZIndex = 5, BorderSizePixel = 0,
+    })
+    create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = clearBtn })
+
+    local keyCounter = create("TextLabel", {
+        Parent = keyBoxFrame, Position = UDim2.new(1, -78, 0, 0), Size = UDim2.fromOffset(38, 48),
+        BackgroundTransparency = 1, Text = "", TextColor3 = THEME.Muted, TextSize = 10,
+        Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Right,
+    })
+    keyBox:GetPropertyChangedSignal("Text"):Connect(function()
+        local has = keyBox.Text ~= ""
+        tween(clearBtn, ti(0.25, Enum.EasingStyle.Back), {
+            BackgroundTransparency = has and 0 or 1, TextTransparency = has and 0 or 1,
+        })
+        keyCounter.Text = has and tostring(#keyBox.Text) or ""
+    end)
+    clearBtn.MouseButton1Click:Connect(function()
+        keyBox.Text = ""
+        keyBox:CaptureFocus()
+    end)
+    clearBtn.MouseEnter:Connect(function() tween(clearBtn, T_FAST, { TextColor3 = THEME.Text }) end)
+    clearBtn.MouseLeave:Connect(function() tween(clearBtn, T_FAST, { TextColor3 = THEME.Muted }) end)
+
+    local flags = { focused = false, busy = false }
+    local borderGlow = create("Frame", {
+        Parent = inputG, Position = UDim2.fromOffset(28, 22), Size = UDim2.new(1, -56, 0, 48),
+        BackgroundTransparency = 1, ZIndex = 6,
+    })
+    create("UICorner", { CornerRadius = UDim.new(0, 10), Parent = borderGlow })
+    local borderStroke = create("UIStroke", {
+        Color = THEME.Glow, Thickness = 2, Transparency = 1,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = borderGlow,
+    })
+    local borderGrad = create("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.3, 1),
+            NumberSequenceKeypoint.new(0.5, 0),
+            NumberSequenceKeypoint.new(0.7, 1),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+        Parent = borderStroke,
+    })
+    local function updateBorder()
+        tween(borderStroke, ti(0.35, Enum.EasingStyle.Quad), {
+            Transparency = (flags.focused or flags.busy) and 0.1 or 1,
+        })
+    end
+
+    keyBox.Focused:Connect(function()
+        flags.focused = true
+        updateBorder()
+        tween(keyStroke, T_FAST, { Color = THEME.Accent, Thickness = 1.5 })
+    end)
+    keyBox.FocusLost:Connect(function()
+        flags.focused = false
+        updateBorder()
+        tween(keyStroke, T_FAST, { Color = THEME.Stroke, Thickness = 1 })
+    end)
+
+    keyBox:GetPropertyChangedSignal("Text"):Connect(function()
+        keyIconScale.Scale = 1.35
+        tween(keyIconScale, ti(0.45, Enum.EasingStyle.Back), { Scale = 1 })
+    end)
+
+    local statusG = section(0, 196, W, 30)
+    local statusPill = create("Frame", {
+        Parent = statusG, Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -56, 1, 0),
+        BackgroundColor3 = THEME.Muted, BackgroundTransparency = 0.9, BorderSizePixel = 0,
+    })
+    create("UICorner", { CornerRadius = UDim.new(0, 9), Parent = statusPill })
+    local pillStroke = create("UIStroke", {
+        Color = THEME.Muted, Thickness = 1, Transparency = 0.75, Parent = statusPill,
+    })
+    local statusDot = create("Frame", {
+        Parent = statusPill, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 12, 0.5, 0),
+        Size = UDim2.fromOffset(7, 7), BackgroundColor3 = THEME.Muted, BorderSizePixel = 0,
+    })
+    create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = statusDot })
+    local statusLabel = create("TextLabel", {
+        Parent = statusPill, Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -38, 1, 0),
+        BackgroundTransparency = 1, Text = "Waiting for input", TextColor3 = THEME.Muted,
+        TextSize = 12, Font = Enum.Font.GothamMedium,
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+    })
+
+    local function setStatus(text, color)
+        local c = color or THEME.Muted
+        statusLabel.Text = text
+        statusLabel.Position = UDim2.fromOffset(28, 8)
+        statusLabel.TextTransparency = 1
+        tween(statusLabel, ti(0.35), { TextColor3 = c, Position = UDim2.fromOffset(28, 0), TextTransparency = 0 })
+        tween(statusDot, T_FAST, { BackgroundColor3 = c })
+        tween(statusPill, T_FAST, { BackgroundColor3 = c })
+        tween(pillStroke, T_FAST, { Color = c })
+        statusDot.Size = UDim2.fromOffset(11, 11)
+        tween(statusDot, ti(0.35, Enum.EasingStyle.Back), { Size = UDim2.fromOffset(7, 7) })
+    end
+
+    local btnG = section(0, 242, W, 46)
+
+    local function makeButton(props)
+        local function pc(k)
+            local v = props[k]
+            return type(v) == "string" and THEME[v] or v
+        end
+        local btn = create("TextButton", {
+            Parent = btnG, Size = props.Size, Position = props.Position,
+            BackgroundColor3 = pc("Color"), Text = "", BorderSizePixel = 0,
+            AutoButtonColor = false,
+        })
+        create("UICorner", { CornerRadius = UDim.new(0, 10), Parent = btn })
+        if props.Stroke then
+            create("UIStroke", { Color = THEME.Stroke, Thickness = 1, Parent = btn })
+        end
+        local scale = create("UIScale", { Parent = btn })
+
+        local rippleLayer = create("CanvasGroup", {
+            Parent = btn, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 2,
+        })
+        create("UICorner", { CornerRadius = UDim.new(0, 10), Parent = rippleLayer })
+        local spot = create("ImageLabel", {
+            Parent = rippleLayer, AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(110, 110),
+            Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1, Image = ICONS.Glow,
+            ImageColor3 = pc("TextColor"), ImageTransparency = 1, ZIndex = 1,
+        })
+        btn.MouseMoved:Connect(function(x, y)
+            local p = (Vector2.new(x, y) - btn.AbsolutePosition) / uiScale.Scale
+            spot.Position = UDim2.fromOffset(p.X, p.Y)
+        end)
+        local function ripple()
+            local size = btn.AbsoluteSize / uiScale.Scale
+            local pos = size / 2
+            if not (UserInputService.TouchEnabled and not UserInputService.MouseEnabled) then
+                local m = UserInputService:GetMouseLocation()
+                pos = (m - btn.AbsolutePosition) / uiScale.Scale
+            end
+            pos = Vector2.new(math.clamp(pos.X, 0, size.X), math.clamp(pos.Y, 0, size.Y))
+            local dot = create("Frame", {
+                Parent = rippleLayer, AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromOffset(pos.X, pos.Y), Size = UDim2.fromOffset(0, 0),
+                BackgroundColor3 = pc("TextColor"), BackgroundTransparency = 0.82,
+                BorderSizePixel = 0,
+            })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = dot })
+            tween(dot, ti(0.55), { Size = UDim2.fromOffset(190, 190), BackgroundTransparency = 1 })
+            dl(0.6, function() dot:Destroy() end)
+        end
+
+        local label = create("TextLabel", {
+            Parent = btn, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+            Text = props.Text, TextColor3 = pc("TextColor"), TextSize = 13,
+            Font = Enum.Font.GothamBold, ZIndex = 3,
+        })
+        create("UIPadding", { PaddingLeft = UDim.new(0, 24), Parent = label })
+        local _, img = makeIcon(btn, 16, props.Icon, pc("TextColor"),
+            UDim2.new(0, 16, 0.5, 0), Vector2.new(0, 0.5), props.Glow)
+
+        btn.MouseEnter:Connect(function()
+            tween(btn, T_FAST, { BackgroundColor3 = pc("Hover") })
+            tween(spot, T_FAST, { ImageTransparency = 0.86 })
+        end)
+        btn.MouseLeave:Connect(function()
+            tween(btn, T_FAST, { BackgroundColor3 = pc("Color") })
+            tween(spot, T_FAST, { ImageTransparency = 1 })
+            tween(scale, T_FAST, { Scale = 1 })
+        end)
+        btn.MouseButton1Down:Connect(function()
+            ripple()
+            tween(scale, ti(0.08, Enum.EasingStyle.Quad), { Scale = 0.95 })
+        end)
+        btn.MouseButton1Up:Connect(function()
+            tween(scale, ti(0.35, Enum.EasingStyle.Back), { Scale = 1 })
+        end)
+        return btn, label
+    end
+
+    local getLinkBtn, getLinkLabel = makeButton({
+        Size = UDim2.new(0.5, -6, 1, 0), Position = UDim2.fromOffset(28, 0),
+        Color = "Btn2", Hover = "Btn2Hover", Text = "Get Key",
+        TextColor = "Text", Icon = ICONS.Link, Stroke = true, Glow = true,
+    })
+    getLinkBtn.Size = UDim2.fromOffset(W / 2 - 34, 46)
+
+    local verifyBtn, verifyLabel = makeButton({
+        Size = UDim2.fromOffset(W / 2 - 34, 46), Position = UDim2.fromOffset(W / 2 + 6, 0),
+        Color = "Submit", Hover = "SubmitHover",
+        Text = "Verify", TextColor = "Dark", Icon = ICONS.Submit, Glow = false,
+    })
+
+    local sheenLayer = create("CanvasGroup", {
+        Parent = verifyBtn, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 2,
+    })
+    create("UICorner", { CornerRadius = UDim.new(0, 10), Parent = sheenLayer })
+    local sheen = create("Frame", {
+        Parent = sheenLayer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(-0.3, 0, 0.5, 0),
+        Size = UDim2.new(0, 38, 2, 0), Rotation = 20, BackgroundColor3 = Color3.fromRGB(110, 110, 110),
+        BackgroundTransparency = 0.78, BorderSizePixel = 0,
+    })
+    create("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.5, 0),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+        Parent = sheen,
+    })
+    task.spawn(function()
+        wt(3)
+        while gui.Parent do
+            sheen.Position = UDim2.new(-0.3, 0, 0.5, 0)
+            tween(sheen, ti(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {
+                Position = UDim2.new(1.3, 0, 0.5, 0),
+            })
+            wt(4)
+        end
+    end)
+
+    local OV = {}
+    do
+        local NSK = NumberSequenceKeypoint.new
+        OV.group = create("CanvasGroup", {
+            Parent = main, Size = UDim2.fromScale(1, 1), BackgroundColor3 = THEME.Background,
+            BackgroundTransparency = 0.08, GroupTransparency = 1, Visible = false, ZIndex = 8,
+        })
+        create("UICorner", { CornerRadius = UDim.new(0, 16), Parent = OV.group })
+        local cx, cy = W / 2, H / 2 - 18
+        OV.holder = create("Frame", {
+            Parent = OV.group, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(cx, cy),
+            Size = UDim2.fromOffset(64, 64), BackgroundTransparency = 1,
+        })
+        OV.scale = create("UIScale", { Parent = OV.holder })
+        local function ringF(size, thick, color, tr)
+            local f = create("Frame", {
+                Parent = OV.holder, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(size, size), BackgroundTransparency = 1,
+            })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = f })
+            return f, create("UIStroke", { Color = color, Thickness = thick, Transparency = tr, Parent = f })
+        end
+        local _, trackStroke = ringF(56, 3, THEME.Muted, 0.75)
+        local arc, arcStroke = ringF(56, 3, THEME.Accent, 0)
+        create("UIGradient", {
+            Transparency = NumberSequence.new({ NSK(0, 0), NSK(0.35, 0), NSK(0.7, 1), NSK(1, 1) }),
+            Parent = arcStroke,
+        })
+        OV.track, OV.arcStroke = trackStroke, arcStroke
+        OV.spin = TweenService:Create(arc, TweenInfo.new(0.9, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1), { Rotation = 360 })
+        OV.bars = {}
+        local P = { Vector2.new(-12, 0), Vector2.new(-4, 9), Vector2.new(13, -9) }
+        for i = 1, 2 do
+            local a, b = P[i], P[i + 1]
+            local d = b - a
+            local f = create("Frame", {
+                Parent = OV.holder, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, a.X, 0.5, a.Y),
+                Size = UDim2.fromOffset(0, 3), Rotation = math.deg(math.atan2(d.Y, d.X)),
+                BackgroundColor3 = THEME.Success, BorderSizePixel = 0, Visible = false,
+            })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = f })
+            OV.bars[i] = { f = f, a = a, b = b, len = d.Magnitude }
+        end
+        OV.title = create("TextLabel", {
+            Parent = OV.group, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromOffset(cx, cy + 48),
+            Size = UDim2.fromOffset(300, 20), BackgroundTransparency = 1, Text = "Verifying key",
+            TextColor3 = THEME.Text, TextSize = 15, Font = Enum.Font.GothamBold,
+        })
+        OV.sub = create("TextLabel", {
+            Parent = OV.group, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromOffset(cx, cy + 70),
+            Size = UDim2.fromOffset(300, 16), BackgroundTransparency = 1, Text = "",
+            TextColor3 = THEME.Muted, TextSize = 11, Font = Enum.Font.Gotham,
+        })
+    end
+
+    local islandContent = create("CanvasGroup", {
+        Parent = main, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(260, 52), BackgroundTransparency = 1,
+        GroupTransparency = 1, ZIndex = 6,
+    })
+    local badge = create("Frame", {
+        Parent = islandContent, Position = UDim2.fromOffset(10, 10), Size = UDim2.fromOffset(32, 32),
+        BackgroundColor3 = THEME.Success, BorderSizePixel = 0,
+    })
+    create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = badge })
+    create("TextLabel", {
+        Parent = badge, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+        Text = "✓", TextColor3 = THEME.Dark, TextSize = 16, Font = Enum.Font.GothamBold,
+    })
+    create("TextLabel", {
+        Parent = islandContent, Position = UDim2.fromOffset(54, 9), Size = UDim2.fromOffset(190, 16),
+        BackgroundTransparency = 1, Text = "Access granted", TextColor3 = THEME.Text,
+        TextSize = 13, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left,
+    })
+    create("TextLabel", {
+        Parent = islandContent, Position = UDim2.fromOffset(54, 27), Size = UDim2.fromOffset(190, 14),
+        BackgroundTransparency = 1, Text = "Loading script...", TextColor3 = THEME.Muted,
+        TextSize = 11, Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Left,
+    })
+
+    local dragConns = {}
+    do
+        local dragging, startInput, startPos
+        header.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+                dragging, startInput, startPos = true, input.Position, holder.Position
+                input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then dragging = false end
+                end)
+            end
+        end)
+        table.insert(dragConns, UserInputService.InputChanged:Connect(function(input)
+            if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch) then
+                local d = input.Position - startInput
+                holder.Position = UDim2.new(
+                    startPos.X.Scale, startPos.X.Offset + d.X,
+                    startPos.Y.Scale, startPos.Y.Offset + d.Y
+                )
+            end
+        end))
+    end
+
+    local notifHolder = create("Frame", {
+        Name = "Notifs", Parent = gui, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12),
+        Size = UDim2.fromOffset(400, 10), BackgroundTransparency = 1, ZIndex = 50,
+    })
+    create("UIListLayout", {
+        Parent = notifHolder, SortOrder = Enum.SortOrder.LayoutOrder,
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+    })
+    local notifActive, notifN = {}, 0
+    local function island(text, color, duration)
+        color = color or THEME.Info
+        duration = (duration or 2.6) * SPEED
+        notifN += 1
+        local width = math.clamp(#text * 7 + 92, 180, 390)
+        local glyph = (color == THEME.Success and "✓") or (color == THEME.Danger and "✕")
+            or (color == THEME.Warn and "!") or "i"
+
+        local wrapper = create("Frame", {
+            Parent = notifHolder, LayoutOrder = notifN, Size = UDim2.fromOffset(400, 48), BackgroundTransparency = 1,
+        })
+        local pill = create("TextButton", {
+            Parent = wrapper, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, -60),
+            Size = UDim2.fromOffset(36, 36), BackgroundColor3 = Color3.new(0, 0, 0), Text = "",
+            AutoButtonColor = false, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 50,
+        })
+        create("UICorner", { CornerRadius = UDim.new(0, 20), Parent = pill })
+        create("UIStroke", { Color = Color3.fromRGB(42, 42, 48), Thickness = 1, Parent = pill })
+
+        local inner = create("CanvasGroup", {
+            Parent = pill, Size = UDim2.fromOffset(width, 40), BackgroundTransparency = 1, GroupTransparency = 1,
+        })
+        local nbadge = create("Frame", {
+            Parent = inner, Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(22, 22),
+            BackgroundColor3 = color, BorderSizePixel = 0,
+        })
+        create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = nbadge })
+        if glyph == "✕" then
+            for _, rot in ipairs({ 45, -45 }) do
+                local bar = create("Frame", {
+                    Parent = nbadge, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+                    Size = UDim2.fromOffset(10, 2), Rotation = rot,
+                    BackgroundColor3 = Color3.fromRGB(10, 10, 10), BorderSizePixel = 0,
+                })
+                create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = bar })
+            end
+        else
+            create("TextLabel", {
+                Parent = nbadge, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = glyph,
+                TextColor3 = Color3.fromRGB(10, 10, 10), TextSize = 12, Font = Enum.Font.GothamBold,
+            })
+        end
+        create("TextLabel", {
+            Parent = inner, Position = UDim2.fromOffset(42, 0), Size = UDim2.new(1, -54, 1, -3),
+            BackgroundTransparency = 1, Text = text, TextColor3 = Color3.fromRGB(244, 244, 245), TextSize = 12,
+            Font = Enum.Font.GothamMedium, TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        })
+        local barFill = create("Frame", {
+            Parent = inner, Position = UDim2.fromOffset(14, 37), Size = UDim2.fromOffset(width - 28, 2),
+            BackgroundColor3 = color, BackgroundTransparency = 0.2, BorderSizePixel = 0,
+        })
+        create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = barFill })
+
+        local hovering, dismissed = false, false
+        pill.MouseEnter:Connect(function() hovering = true end)
+        pill.MouseLeave:Connect(function() hovering = false end)
+
+        local function dismiss()
+            if dismissed then return end
+            dismissed = true
+            local idx = table.find(notifActive, dismiss)
+            if idx then table.remove(notifActive, idx) end
+            tween(inner, ti(0.2), { GroupTransparency = 1 })
+            tween(pill, ti(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.In), { Size = UDim2.fromOffset(36, 36) })
+            dl(0.2, function()
+                tween(pill, ti(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.In), { Position = UDim2.new(0.5, 0, 0, -60) })
+            end)
+            dl(0.45, function() tween(wrapper, ti(0.25), { Size = UDim2.fromOffset(400, 0) }) end)
+            dl(0.8, function() wrapper:Destroy() end)
+        end
+        pill.MouseButton1Click:Connect(dismiss)
+        table.insert(notifActive, dismiss)
+        while #notifActive > 3 do notifActive[1]() end
+
+        tween(pill, ti(0.5, Enum.EasingStyle.Back), { Position = UDim2.new(0.5, 0, 0, 0) })
+        dl(0.12, function()
+            if dismissed then return end
+            tween(pill, ti(0.5), { Size = UDim2.fromOffset(width, 40) })
+            tween(inner, ti(0.35), { GroupTransparency = 0 })
+        end)
+        task.spawn(function()
+            wt(0.5)
+            local remaining, last = duration, os.clock()
+            while not dismissed do
+                task.wait(0.05)
+                local now = os.clock()
+                if not hovering then remaining -= now - last end
+                last = now
+                barFill.Size = UDim2.fromOffset(math.max(math.floor((width - 28) * remaining / duration), 0), 2)
+                if remaining <= 0 then dismiss() break end
+            end
+        end)
+    end
+
+    local function pulseRing(startSize, endSize)
+        local r = create("Frame", {
+            Parent = holder, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(startSize, startSize), BackgroundTransparency = 1, ZIndex = 0,
+        })
+        create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = r })
+        local st = create("UIStroke", { Color = THEME.Accent, Thickness = 2, Transparency = 0.4, Parent = r })
+        tween(r, ti(0.9), { Size = UDim2.fromOffset(endSize, endSize) })
+        tween(st, ti(0.9, Enum.EasingStyle.Quad), { Transparency = 1, Thickness = 0.5 })
+        dl(0.95, function() r:Destroy() end)
+    end
+
+    local function sectionsIn()
+        for i, s in ipairs(sections) do
+            dl((i - 1) * 0.08, function()
+                tween(s.group, ti(0.55), { Position = s.base, GroupTransparency = 0 })
+            end)
+        end
+    end
+
+    local function sectionsOut()
+        tabHide()
+        for i = #sections, 1, -1 do
+            local s = sections[i]
+            dl((#sections - i) * 0.04, function()
+                tween(s.group, ti(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+                    Position = s.base + UDim2.fromOffset(0, 10), GroupTransparency = 1,
+                })
+            end)
+        end
+    end
+
+    local ready, busy, alive = false, false, true
+    local RS = game:GetService("RunService")
+    local setKeyValid, refreshStats
+
+    do
+        local IW = PW - 28
+        local CENTER, RIGHT = Enum.TextXAlignment.Center, Enum.TextXAlignment.Right
+        local NSK = NumberSequenceKeypoint.new
+        local U = {}
+        local startClock = os.clock()
+        S.cnt = {}
+        S.hwid = getHardwareId()
+        table.insert(dragConns, RS.Heartbeat:Connect(function(dt) S.dt = S.dt * 0.92 + dt * 0.08 end))
+
+        local inviteRaw = tostring(CONFIG.Discord or "")
+        local HAS_DISCORD = inviteRaw ~= ""
+        local inviteDisplay, inviteURL, inviteCode = "Not configured", "", ""
+        if HAS_DISCORD then
+            if not inviteRaw:find("[/.]") then inviteRaw = "discord.gg/" .. inviteRaw end
+            inviteDisplay = (inviteRaw:gsub("^https?://", ""))
+            inviteURL = inviteRaw:match("^https?://") and inviteRaw or ("https://" .. inviteRaw)
+            inviteCode = (inviteDisplay:gsub("[?#].*$", "")):match("([^/]+)/*$") or inviteDisplay
+        end
+
+        local side = create("Frame", {
+            Name = "Drawer", Parent = holder, Position = UDim2.fromOffset(CLOSED_X, 0),
+            Size = UDim2.fromOffset(PW, H), BackgroundColor3 = THEME.Background, BorderSizePixel = 0,
+            ClipsDescendants = true, Visible = false, ZIndex = 0,
+        })
+        create("UICorner", { CornerRadius = UDim.new(0, 16), Parent = side })
+        create("UIStroke", {
+            Color = THEME.Stroke, Thickness = 1.2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = side,
+        })
+        do
+            local function glow(w, h, x, y, tr, rot)
+                local img = create("ImageLabel", {
+                    Parent = side, AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(w, h),
+                    Position = UDim2.fromOffset(x, y), BackgroundTransparency = 1, Image = ICONS.Glow,
+                    ImageColor3 = Color3.fromRGB(254, 254, 254), ImageTransparency = tr, ZIndex = 0,
+                })
+                DECOR_GRADS[#DECOR_GRADS + 1] = create("UIGradient", {
+                    Rotation = rot, Color = ColorSequence.new(THEME.GlowA, THEME.GlowB), Parent = img,
+                })
+            end
+            glow(260, 130, PW - 20, 20, 0.9, 120)
+            glow(240, 120, 20, H - 10, 0.9, 300)
+        end
+
+        local function lbl(parent, str, x, y, w, h, size, color, bold, align)
+            return create("TextLabel", {
+                Parent = parent, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+                BackgroundTransparency = 1, Text = str, TextColor3 = color, TextSize = size,
+                Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham,
+                TextXAlignment = align or Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+            })
+        end
+
+        local DIRS = {
+            Vector2.new(0, 18), Vector2.new(22, 0), Vector2.new(-22, 0),
+            Vector2.new(0, -14), Vector2.new(22, 12),
+        }
+        local pcount = 0
+        local function piece(page, x, y, w, h, card)
+            pcount += 1
+            local g = create("CanvasGroup", {
+                Parent = side, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+                BackgroundColor3 = THEME.Card, BackgroundTransparency = card and 0 or 1,
+                BorderSizePixel = 0, GroupTransparency = 1, Visible = false,
+            })
+            local sc = create("UIScale", { Parent = g })
+            local p = {
+                group = g, base = UDim2.fromOffset(x, y), page = page, tok = 0, sc = sc,
+                from = DIRS[(pcount - 1) % #DIRS + 1],
+            }
+            if card then
+                create("UICorner", { CornerRadius = UDim.new(0, 12), Parent = g })
+                local st = create("UIStroke", { Color = THEME.Stroke, Thickness = 1, Parent = g })
+                local shn = create("Frame", {
+                    Parent = g, Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1),
+                    BackgroundTransparency = 0.9, BorderSizePixel = 0, ZIndex = 0,
+                })
+                DECOR_GRADS[#DECOR_GRADS + 1] = create("UIGradient", {
+                    Color = ColorSequence.new(THEME.GlowA, THEME.GlowB),
+                    Transparency = NumberSequence.new(0, 1), Rotation = 35, Parent = shn,
+                })
+                g.MouseEnter:Connect(function()
+                    tween(sc, ti(0.3, Enum.EasingStyle.Back), { Scale = 1.04 })
+                    tween(st, T_FAST, { Color = THEME.Accent })
+                end)
+                g.MouseLeave:Connect(function()
+                    tween(sc, ti(0.3), { Scale = 1 })
+                    tween(st, T_FAST, { Color = THEME.Stroke })
+                end)
+            end
+            table.insert(S.pieces, p)
+            return g
+        end
+
+        local function chip(parent, x, y, w, h)
+            local c = create("Frame", {
+                Parent = parent, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+                BackgroundColor3 = THEME.Input, BorderSizePixel = 0,
+            })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = c })
+            create("UIStroke", { Color = THEME.Stroke, Thickness = 1, Parent = c })
+            return c
+        end
+
+        local function tile(page, x, y, w, h, cap, init, size)
+            local g = piece(page, x, y, w, h, true)
+            local num = lbl(g, init, 0, h / 2 - 15, w, 18, size or 16, THEME.Text, true, CENTER)
+            lbl(g, cap, 0, h / 2 + 5, w, 12, 9, THEME.Muted, false, CENTER)
+            return num
+        end
+
+        local function actionBtn(parent, x, w, text, h)
+            local b = create("TextButton", {
+                Parent = parent, Position = UDim2.fromOffset(x, 0), Size = UDim2.fromOffset(w, h or 30),
+                BackgroundColor3 = THEME.Btn2, Text = text, TextColor3 = THEME.Text, TextSize = 11,
+                Font = Enum.Font.GothamBold, AutoButtonColor = false, BorderSizePixel = 0,
+            })
+            create("UICorner", { CornerRadius = UDim.new(0, 10), Parent = b })
+            local st = create("UIStroke", { Color = THEME.Stroke, Thickness = 1, Parent = b })
+            local sc = create("UIScale", { Parent = b })
+            b.MouseEnter:Connect(function()
+                tween(b, T_FAST, { BackgroundColor3 = THEME.Btn2Hover })
+                tween(st, T_FAST, { Color = THEME.Accent })
+            end)
+            b.MouseLeave:Connect(function()
+                tween(b, T_FAST, { BackgroundColor3 = THEME.Btn2 })
+                tween(st, T_FAST, { Color = THEME.Stroke })
+                tween(sc, T_FAST, { Scale = 1 })
+            end)
+            b.MouseButton1Down:Connect(function() tween(sc, ti(0.08, Enum.EasingStyle.Quad), { Scale = 0.92 }) end)
+            b.MouseButton1Up:Connect(function() tween(sc, ti(0.35, Enum.EasingStyle.Back), { Scale = 1 }) end)
+            return b
+        end
+
+        do
+            local bar = piece(0, 14, 12, IW, 30, true)
+            local TW = (IW - 8) / 3
+            U.TW = TW
+            U.ind = create("Frame", {
+                Parent = bar, Position = UDim2.fromOffset(4, 3), Size = UDim2.fromOffset(TW, 24),
+                BackgroundColor3 = THEME.Btn2Hover, BorderSizePixel = 0, ZIndex = 1,
+            })
+            create("UICorner", { CornerRadius = UDim.new(0, 9), Parent = U.ind })
+            local dot = create("Frame", {
+                Parent = U.ind, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -2),
+                Size = UDim2.fromOffset(10, 2), BackgroundColor3 = THEME.Accent, BorderSizePixel = 0,
+            })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = dot })
+            U.tabs = {}
+            for i, name in ipairs({ "Hub", "Stats", "Live" }) do
+                U.tabs[i] = create("TextButton", {
+                    Parent = bar, Position = UDim2.fromOffset(4 + (i - 1) * TW, 3), Size = UDim2.fromOffset(TW, 24),
+                    BackgroundTransparency = 1, Text = name, TextSize = 11, Font = Enum.Font.GothamBold,
+                    TextColor3 = i == 1 and THEME.Text or THEME.Muted, ZIndex = 3, AutoButtonColor = false,
+                })
+            end
+        end
+
+        do
+            local g = piece(1, 14, 50, IW, 48, true)
+            local ring0 = create("Frame", {
+                Parent = g, Position = UDim2.fromOffset(6, 6), Size = UDim2.fromOffset(36, 36), BackgroundTransparency = 1,
+            })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = ring0 })
+            create("UIStroke", { Color = THEME.Stroke, Thickness = 2, Parent = ring0 })
+            local ring = create("Frame", {
+                Parent = g, Position = UDim2.fromOffset(6, 6), Size = UDim2.fromOffset(36, 36), BackgroundTransparency = 1,
+            })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = ring })
+            local rs = create("UIStroke", { Color = THEME.Glow, Thickness = 2, Parent = ring })
+            U.ringGrad = create("UIGradient", {
+                Transparency = NumberSequence.new({ NSK(0, 1), NSK(0.4, 1), NSK(0.5, 0), NSK(0.6, 1), NSK(1, 1) }),
+                Parent = rs,
+            })
+            local lp = Players.LocalPlayer
+            local avatar = create("ImageLabel", {
+                Parent = g, Position = UDim2.fromOffset(10, 10), Size = UDim2.fromOffset(28, 28),
+                BackgroundColor3 = THEME.Input, BorderSizePixel = 0, ScaleType = Enum.ScaleType.Crop,
+                Image = lp and ("rbxthumb://type=AvatarHeadShot&id=" .. lp.UserId .. "&w=150&h=150") or "",
+            })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = avatar })
+            U.liveDot = create("Frame", {
+                Parent = g, Position = UDim2.fromOffset(33, 33), Size = UDim2.fromOffset(9, 9),
+                BackgroundColor3 = FREE, BorderSizePixel = 0, ZIndex = 3,
+            })
+            U.liveDot.BackgroundColor3 = THEME.Success
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = U.liveDot })
+            create("UIStroke", { Color = THEME.Card, Thickness = 2, Parent = U.liveDot })
+            local hour = tonumber(os.date("%H")) or 12
+            local greet = hour < 12 and "Good morning" or (hour < 18 and "Good afternoon" or "Good evening")
+            lbl(g, greet, 52, 8, IW - 120, 12, 10, THEME.Muted)
+            lbl(g, (lp and lp.DisplayName) or "User", 52, 21, IW - 120, 16, 13, THEME.Text, true)
+            local kc = chip(g, IW - 62, 14, 54, 20)
+            U.keyLbl = lbl(kc, "Locked", 0, 0, 54, 20, 10, FREE, true, CENTER)
+            U.keyLbl.TextColor3 = THEME.Warn
+        end
+
+        do
+            local g = piece(1, 14, 104, IW, 44, true)
+            U.gameImg = create("ImageLabel", {
+                Parent = g, Position = UDim2.fromOffset(7, 7), Size = UDim2.fromOffset(30, 30),
+                BackgroundColor3 = THEME.Input, BorderSizePixel = 0, Image = ICONS.Placeholder,
+                ScaleType = Enum.ScaleType.Stretch,
+            })
+            create("UICorner", { CornerRadius = UDim.new(0, 8), Parent = U.gameImg })
+            U.gameName = lbl(g, "Loading...", 46, 7, IW - 54, 14, 12, THEME.Text, true)
+            U.gameDot = create("Frame", {
+                Parent = g, Position = UDim2.fromOffset(46, 28), Size = UDim2.fromOffset(6, 6),
+                BackgroundColor3 = FREE, BorderSizePixel = 0,
+            })
+            U.gameDot.BackgroundColor3 = THEME.Muted
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = U.gameDot })
+            U.gameStatus = lbl(g, "Checking...", 57, 24, IW - 64, 13, 10, FREE)
+            U.gameStatus.TextColor3 = THEME.Muted
+        end
+
+        do
+            local g = piece(1, 14, 154, IW, 80, true)
+            U.serverIcon = create("ImageLabel", {
+                Parent = g, Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(28, 28),
+                BackgroundColor3 = THEME.Input, BorderSizePixel = 0, Image = CONFIG.Logo,
+                ImageColor3 = THEME.Accent, ScaleType = Enum.ScaleType.Fit,
+            })
+            create("UICorner", { CornerRadius = UDim.new(0, 8), Parent = U.serverIcon })
+            U.sName = lbl(g, "Discord", 44, 9, IW - 52, 14, 12, THEME.Text, true)
+            U.sInvite = lbl(g, inviteDisplay .. "  ·  tap to copy", 44, 24, IW - 52, 13, 10, THEME.Muted)
+            U.dHit = create("TextButton", {
+                Parent = g, Size = UDim2.fromOffset(IW, 42), BackgroundTransparency = 1,
+                AutoButtonColor = false, Text = "", ZIndex = 4,
+            })
+            local cw = math.floor((IW - 22) / 2)
+            local function statChip(x, dotColor)
+                local c = chip(g, x, 44, cw, 24)
+                local d = create("Frame", {
+                    Parent = c, Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(6, 6),
+                    BackgroundColor3 = dotColor, BorderSizePixel = 0,
+                })
+                create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = d })
+                return lbl(c, "...", 22, 0, cw - 26, 24, 11, THEME.Text, true), d
+            end
+            U.online, U.onlineDot = statChip(8, THEME.Success)
+            U.offline = statChip(8 + cw + 6, THEME.Muted)
+            local track = create("Frame", {
+                Parent = g, Position = UDim2.fromOffset(8, 73), Size = UDim2.fromOffset(IW - 16, 3),
+                BackgroundColor3 = THEME.Input, BorderSizePixel = 0, ClipsDescendants = true,
+            })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = track })
+            U.ratioFill = create("Frame", {
+                Parent = track, Size = UDim2.fromScale(0, 1), BackgroundColor3 = THEME.Success, BorderSizePixel = 0,
+            })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = U.ratioFill })
+        end
+
+        do
+            local g = piece(1, 14, 240, IW, 26, false)
+            local cw = math.floor((IW - 6) / 2)
+            U.exec = lbl(chip(g, 0, 0, cw, 26), "Detecting", 0, 0, cw, 26, 10, THEME.Text, false, CENTER)
+            U.playersLbl = lbl(chip(g, cw + 6, 0, cw, 26), "Players", 0, 0, cw, 26, 10, THEME.Muted, false, CENTER)
+        end
+
+        do
+            local g = piece(2, 14, 50, IW, 70, true)
+            U.rateBig = lbl(g, "-", 12, 6, 100, 32, 26, THEME.Text, true)
+            lbl(g, "Success rate", 12, 38, 100, 12, 10, THEME.Muted)
+            U.rateSub = lbl(g, "0 / 0", IW - 92, 12, 80, 14, 11, THEME.Muted, true, RIGHT)
+            local track = create("Frame", {
+                Parent = g, Position = UDim2.fromOffset(12, 56), Size = UDim2.fromOffset(IW - 24, 6),
+                BackgroundColor3 = THEME.Input, BorderSizePixel = 0, ClipsDescendants = true,
+            })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = track })
+            U.rateFill = create("Frame", {
+                Parent = track, Size = UDim2.fromScale(0, 1), BackgroundColor3 = THEME.Success, BorderSizePixel = 0,
+            })
+            U.expFill = create("Frame", {
+                Parent = track, Size = UDim2.fromScale(0, 1), BackgroundColor3 = THEME.Danger, BorderSizePixel = 0,
+            })
+        end
+        do
+            local tw = math.floor((IW - 12) / 3)
+            U.validNum = tile(2, 14, 126, tw, 56, "Valid", "0", 16)
+            U.expiredNum = tile(2, 14 + tw + 6, 126, tw, 56, "Expired", "0", 16)
+            U.lastNum = tile(2, 14 + (tw + 6) * 2, 126, tw, 56, "Last used", "-", 16)
+        end
+        do
+            local g = piece(2, 14, 188, IW, 76, true)
+            lbl(g, "Activity", 12, 5, 100, 12, 10, THEME.Muted)
+            U.log = {}
+            for i = 1, 3 do
+                local y = 20 + (i - 1) * 17
+                local d = create("Frame", {
+                    Parent = g, Position = UDim2.fromOffset(12, y + 5), Size = UDim2.fromOffset(6, 6),
+                    BackgroundColor3 = FREE, BorderSizePixel = 0, Visible = false,
+                })
+                create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = d })
+                U.log[i] = {
+                    dot = d,
+                    txt = lbl(g, "", 26, y, IW - 86, 16, 10, FREE),
+                    time = lbl(g, "", IW - 56, y, 44, 16, 10, THEME.Muted, false, RIGHT),
+                }
+            end
+        end
+
+        do
+            local g = piece(3, 14, 50, IW, 96, true)
+            lbl(g, "FPS", 12, 8, 40, 12, 10, THEME.Muted)
+            U.fpsBig = lbl(g, "-", IW - 84, 5, 72, 18, 16, FREE, true, RIGHT)
+            U.fpsBig.TextColor3 = THEME.Text
+            create("Frame", {
+                Parent = g, Position = UDim2.fromOffset(12, 89), Size = UDim2.fromOffset(IW - 24, 1),
+                BackgroundColor3 = THEME.Stroke, BorderSizePixel = 0,
+            })
+            local NB = math.floor((IW - 22) / 6)
+            local x0 = math.floor((IW - (NB * 6 - 2)) / 2)
+            U.BH, U.bars, U.hist = 48, {}, {}
+            for i = 1, NB do
+                U.hist[i] = 0
+                local b = create("Frame", {
+                    Parent = g, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromOffset(x0 + (i - 1) * 6, 87),
+                    Size = UDim2.fromOffset(4, 2), BackgroundColor3 = FREE, BorderSizePixel = 0,
+                })
+                b.BackgroundColor3 = THEME.Muted
+                create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = b })
+                U.bars[i] = b
+            end
+        end
+        do
+            local tw = math.floor((IW - 12) / 3)
+            U.pingNum = tile(3, 14, 152, tw, 52, "Ping ms", "-", 15)
+            U.memNum = tile(3, 14 + tw + 6, 152, tw, 52, "Mem MB", "-", 15)
+            U.timeNum = tile(3, 14 + (tw + 6) * 2, 152, tw, 52, "Session", "00:00", 14)
+        end
+        do
+            local g = piece(3, 14, 210, IW, 56, true)
+            local jid = tostring(game.JobId or "")
+            lbl(g, "Place  ·  tap to copy", 10, 6, IW - 20, 12, 9, THEME.Muted)
+            lbl(g, tostring(game.PlaceId), 10, 19, IW - 20, 16, 13, THEME.Text, true)
+            lbl(g, "Job  " .. (#jid > 8 and (jid:sub(1, 8) .. "...") or "local"), 10, 38, IW - 20, 12, 9, THEME.Muted)
+            U.placeHit = create("TextButton", {
+                Parent = g, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+                AutoButtonColor = false, Text = "", ZIndex = 4,
+            })
+        end
+
+        do
+            local g = piece(0, 14, 274, IW, 30, false)
+            local bw = math.floor((IW - 6) / 2)
+            U.btnHwid = actionBtn(g, 0, bw, "Copy HWID")
+            U.btnInvite = actionBtn(g, bw + 6, bw, "Copy Invite")
+        end
+
+        local dInfo = { fetching = false, ok = false, last = 0, online = 0, offline = 0 }
+
+        local supported = {}
+        for k, v in pairs(CONFIG.SupportedGames or {}) do
+            if type(v) == "number" then supported[v] = true elseif v then supported[tonumber(k) or k] = true end
+        end
+        task.spawn(function()
+            local ok, info = pcall(function() return MarketplaceService:GetProductInfo(game.PlaceId) end)
+            U.gameName.Text = (ok and type(info) == "table" and info.Name) or "Unknown game"
+            if game.GameId ~= 0 then U.gameImg.Image = "rbxthumb://type=GameIcon&id=" .. game.GameId .. "&w=150&h=150" end
+            if supported[game.PlaceId] or supported[game.GameId] then
+                U.gameStatus.Text, U.gameStatus.TextColor3 = "Supported", THEME.Success
+                U.gameDot.BackgroundColor3 = THEME.Success
+            else
+                U.gameStatus.Text = "Not in our list"
+            end
+        end)
+        do
+            local ok, name = pcall(function()
+                if identifyexecutor then return identifyexecutor() elseif getexecutorname then return getexecutorname() end
+            end)
+            U.exec.Text = (ok and name and tostring(name) ~= "") and tostring(name) or "Unknown"
+        end
+
+        setKeyValid = function()
+            U.keyLbl.Text = "Valid"
+            tween(U.keyLbl, T_FAST, { TextColor3 = THEME.Success })
+        end
+
+        local function shortAgo(ts)
+            if not ts or ts <= 0 then return "-" end
+            local d = os.time() - ts
+            if d < 60 then return "now" end
+            if d < 3600 then return math.floor(d / 60) .. "m" end
+            if d < 86400 then return math.floor(d / 3600) .. "h" end
+            return math.floor(d / 86400) .. "d"
+        end
+        local function fmt(n)
+            local r = tostring(math.floor(n)):reverse():gsub("(%d%d%d)", "%1,"):reverse()
+            return (r:gsub("^,", ""))
+        end
+        local function countTo(label, target)
+            local from = tonumber((label.Text:gsub("[^%d]", ""))) or 0
+            local id = (S.cnt[label] or 0) + 1
+            S.cnt[label] = id
+            task.spawn(function()
+                for i = 1, 14 do
+                    if S.cnt[label] ~= id then return end
+                    local a = 1 - (1 - i / 14) ^ 3
+                    label.Text = fmt(from + (target - from) * a)
+                    task.wait(0.025)
+                end
+                label.Text = fmt(target)
+            end)
+        end
+
+        local function renderLog()
+            for i = 1, 3 do
+                local L, e = U.log[i], STATS.log[i]
+                if e then
+                    L.dot.Visible = true
+                    L.dot.BackgroundColor3 = e.ok and THEME.Success or THEME.Danger
+                    L.txt.Text = e.m
+                    L.txt.TextColor3 = THEME.TextSub
+                    L.time.Text = os.date("%H:%M", e.t)
+                else
+                    L.dot.Visible = false
+                    L.txt.Text = (i == 1) and "No activity yet" or ""
+                    L.txt.TextColor3 = THEME.Muted
+                    L.time.Text = ""
+                end
+            end
+        end
+
+        refreshStats = function()
+            countTo(U.validNum, STATS.valid)
+            countTo(U.expiredNum, STATS.expired)
+            U.lastNum.Text = shortAgo(STATS.last)
+            local v, e = STATS.valid, STATS.expired
+            local tot = v + e
+            local vr, er = tot > 0 and v / tot or 0, tot > 0 and e / tot or 0
+            U.rateBig.Text = tot > 0 and (math.floor(vr * 100 + 0.5) .. "%") or "-"
+            U.rateSub.Text = v .. " / " .. tot
+            tween(U.rateFill, ti(0.8), { Size = UDim2.new(vr, 0, 1, 0) })
+            tween(U.expFill, ti(0.8), { Position = UDim2.new(vr, 0, 0, 0), Size = UDim2.new(er, 0, 1, 0) })
+            renderLog()
+        end
+        refreshStats()
+
+        S.refreshToggles = function()
+            renderLog()
+        end
+
+        local function applyDiscordInfo()
+            if dInfo.ok then
+                countTo(U.online, dInfo.online); countTo(U.offline, dInfo.offline)
+                local tot = dInfo.online + dInfo.offline
+                tween(U.ratioFill, ti(0.9), { Size = UDim2.new(tot > 0 and dInfo.online / tot or 0, 0, 1, 0) })
+            elseif dInfo.fetching then
+                U.online.Text, U.offline.Text = "...", "..."
+            else
+                U.online.Text, U.offline.Text = "N/A", "N/A"
+            end
+        end
+        local function fetchDiscord()
+            if dInfo.fetching then return end
+            dInfo.fetching = true
+            applyDiscordInfo()
+            local req = http_request or request or (syn and syn.request) or (http and http.request)
+            if req and HAS_DISCORD then
+                local ok, res = pcall(req, {
+                    Url = "https://discord.com/api/v10/invites/" .. inviteCode .. "?with_counts=true",
+                    Method = "GET",
+                })
+                if ok and res and res.StatusCode == 200 and res.Body then
+                    local okJ, data = pcall(function() return HttpService:JSONDecode(res.Body) end)
+                    if okJ and type(data) == "table" and data.approximate_member_count then
+                        local online = data.approximate_presence_count or 0
+                        dInfo.online = online
+                        dInfo.offline = math.max(data.approximate_member_count - online, 0)
+                        dInfo.ok, dInfo.last = true, os.clock()
+                        if type(data.guild) == "table" and data.guild.name then U.sName.Text = data.guild.name end
+                        local guild, getAsset = data.guild, getcustomasset or getsynasset
+                        if type(guild) == "table" and guild.icon and not dInfo.icon and writefile and getAsset then
+                            local okI, resI = pcall(req, {
+                                Url = ("https://cdn.discordapp.com/icons/%s/%s.png?size=128"):format(guild.id, guild.icon),
+                                Method = "GET",
+                            })
+                            if okI and resI and resI.StatusCode == 200 and resI.Body and #resI.Body > 0 then
+                                local okW, asset = pcall(function()
+                                    local f = "discord_" .. inviteCode .. ".png"
+                                    writefile(f, resI.Body)
+                                    return getAsset(f)
+                                end)
+                                if okW and asset then
+                                    for i = #BOUND, 1, -1 do if BOUND[i][1] == U.serverIcon then table.remove(BOUND, i) end end
+                                    U.serverIcon.Image = asset
+                                    U.serverIcon.ImageColor3 = Color3.new(1, 1, 1)
+                                    U.serverIcon.ScaleType = Enum.ScaleType.Crop
+                                    dInfo.icon = true
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            dInfo.fetching = false
+            applyDiscordInfo()
+        end
+        applyDiscordInfo()
+        if HAS_DISCORD then task.spawn(fetchDiscord) end
+
+        local function pieceIn(p, delay, from)
+            p.tok += 1
+            local t = p.tok
+            from = from or p.from
+            p.group.Position = p.base + UDim2.fromOffset(from.X, from.Y)
+            p.group.GroupTransparency = 1
+            p.sc.Scale = 0.86
+            p.group.Visible = true
+            dl(delay, function()
+                if p.tok ~= t then return end
+                tween(p.group, ti(0.7, Enum.EasingStyle.Back), { Position = p.base, GroupTransparency = 0 })
+                tween(p.sc, ti(0.7, Enum.EasingStyle.Back), { Scale = 1 })
+            end)
+        end
+        local function pieceOut(p, off)
+            p.tok += 1
+            local t = p.tok
+            off = off or Vector2.new(14, 0)
+            tween(p.group, ti(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
+                { Position = p.base + UDim2.fromOffset(off.X, off.Y), GroupTransparency = 1 })
+            tween(p.sc, ti(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.In), { Scale = 0.92 })
+            dl(0.35, function() if p.tok == t then p.group.Visible = false end end)
+        end
+
+        local function showPage(n)
+            if n == S.page or not sideOpen or S.switching then return end
+            S.switching = true
+            local old, dir = S.page, (n > S.page) and 1 or -1
+            S.page = n
+            tween(U.ind, ti(0.55, Enum.EasingStyle.Back), { Position = UDim2.fromOffset(4 + (n - 1) * U.TW, 3) })
+            for i, b in ipairs(U.tabs) do
+                tween(b, T_FAST, { TextColor3 = i == n and THEME.Text or THEME.Muted })
+            end
+            for _, p in ipairs(S.pieces) do
+                if p.page == old then pieceOut(p, Vector2.new(-20 * dir, 0)) end
+            end
+            local k = 0
+            for _, p in ipairs(S.pieces) do
+                if p.page == n then
+                    k += 1
+                    pieceIn(p, 0.18 + k * 0.07, Vector2.new(22 * dir, (k % 2 == 0) and 8 or -8))
+                end
+            end
+            if n == 2 then refreshStats() end
+            dl(0.6, function() S.switching = false end)
+        end
+        for i, b in ipairs(U.tabs) do b.MouseButton1Click:Connect(function() showPage(i) end) end
+
+        setSide = function(open, fast)
+            if open == sideOpen then return end
+            if not fast and (not ready or busy or S.sideBusy) then return end
+            S.sideBusy, sideOpen = true, open
+            local Q = Enum.EasingStyle.Quint
+            local dur = open and 0.8 or (fast and 0.3 or 0.6)
+            local info = ti(dur, Q, open and Enum.EasingDirection.Out or Enum.EasingDirection.InOut)
+            tween(tabArrow, ti(0.5, Q), { Rotation = open and 180 or 0 })
+            tween(tabArrow, T_FAST, { Position = UDim2.fromScale(0.5, 0.5) })
+            tween(sideBtn, info, { Position = handlePos(open) })
+
+            if open then
+                side.Position = UDim2.fromOffset(CLOSED_X, 0)
+                side.Visible = true
+                tween(side, info, { Position = UDim2.fromOffset(W + GAP, 0) })
+                local k = 0
+                for _, p in ipairs(S.pieces) do
+                    if p.page == 0 or p.page == S.page then k += 1; pieceIn(p, 0.3 + k * 0.07) end
+                end
+                if S.page == 2 then refreshStats() end
+                if HAS_DISCORD and not dInfo.fetching and (not dInfo.ok or os.clock() - dInfo.last > 60) then
+                    task.spawn(fetchDiscord)
+                end
+            else
+                for _, p in ipairs(S.pieces) do if p.group.Visible then pieceOut(p) end end
+                tween(side, info, { Position = UDim2.fromOffset(CLOSED_X, 0) })
+                dl(dur + 0.05, function() if not sideOpen then side.Visible = false end end)
+            end
+            dl(dur + 0.3, function() S.sideBusy = false end)
+        end
+        S.collapse = function() if sideOpen then setSide(false, true) end end
+        sideBtn.MouseButton1Click:Connect(function() setSide(not sideOpen) end)
+
+        local function copyInvite()
+            if not ready then return end
+            if not HAS_DISCORD then island("No Discord link set", THEME.Warn); return end
+            copyToClipboard(inviteURL)
+            island("Discord invite copied", THEME.Success)
+        end
+        U.dHit.MouseButton1Click:Connect(copyInvite)
+        U.btnInvite.MouseButton1Click:Connect(copyInvite)
+        U.dHit.MouseEnter:Connect(function() tween(U.sInvite, T_FAST, { TextColor3 = THEME.Accent }) end)
+        U.dHit.MouseLeave:Connect(function() tween(U.sInvite, T_FAST, { TextColor3 = THEME.Muted }) end)
+
+        local function copyHwid()
+            if not ready then return end
+            copyToClipboard(S.hwid)
+            island("HWID copied", THEME.Success)
+        end
+        U.btnHwid.MouseButton1Click:Connect(copyHwid)
+        U.placeHit.MouseButton1Click:Connect(function()
+            if not ready then return end
+            copyToClipboard(tostring(game.PlaceId))
+            island("Place ID copied", THEME.Success)
+        end)
+
+        local function fpsColor(f)
+            if f <= 0 then return THEME.Muted end
+            return f >= 50 and THEME.Success or (f >= 30 and THEME.Warn or THEME.Danger)
+        end
+        local function renderBars()
+            for i, b in ipairs(U.bars) do
+                local v = U.hist[i]
+                local h = v > 0 and math.max(3, math.floor(math.clamp(v / 120, 0, 1) * U.BH)) or 2
+                tween(b, ti(0.25, Enum.EasingStyle.Quad), {
+                    Size = UDim2.fromOffset(4, h), BackgroundColor3 = fpsColor(v),
+                })
+            end
+        end
+
+        task.spawn(function()
+            local n, on = 0, true
+            while alive and gui.Parent do
+                n += 1
+                if n % 4 == 1 then
+                    tween(U.liveDot, ti(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+                        { BackgroundTransparency = on and 0.65 or 0 })
+                    tween(U.onlineDot, ti(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+                        { BackgroundTransparency = on and 0.6 or 0 })
+                    on = not on
+                end
+                if sideOpen then
+                    local fps = math.floor(1 / S.dt + 0.5)
+                    table.remove(U.hist, 1)
+                    table.insert(U.hist, fps)
+                    U.playersLbl.Text = #Players:GetPlayers() .. "/" .. Players.MaxPlayers .. " players"
+                    if S.page == 3 then
+                        U.fpsBig.Text = tostring(fps)
+                        U.fpsBig.TextColor3 = fpsColor(fps)
+                        renderBars()
+                        local ok, ping = pcall(function()
+                            return math.floor(game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue())
+                        end)
+                        if ok then
+                            U.pingNum.Text = tostring(ping)
+                            U.pingNum.TextColor3 = ping < 100 and THEME.Success or (ping < 200 and THEME.Warn or THEME.Danger)
+                        end
+                        local okM, mem = pcall(function() return math.floor(game:GetService("Stats"):GetTotalMemoryUsageMb()) end)
+                        if okM then U.memNum.Text = tostring(mem) end
+                        local el = math.floor(os.clock() - startClock)
+                        U.timeNum.Text = string.format("%02d:%02d", math.floor(el / 60) % 100, el % 60)
+                    end
+                end
+                task.wait(0.25)
+            end
+        end)
+
+        table.insert(dragConns, RS.RenderStepped:Connect(function(dt)
+            if sideOpen and U.ringGrad then U.ringGrad.Rotation = (U.ringGrad.Rotation + dt * 200) % 360 end
+        end))
+    end
+
+    local fxLayer = create("Frame", {
+        Parent = main, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 9,
+    })
+    local function confetti(count)
+        local colors = THEME.Confetti
+        for i = 1, count do
+            local angle = (i / count) * math.pi * 2 + math.random() * 0.3
+            local dist = 90 + math.random() * 90
+            local pc = create("Frame", {
+                Parent = fxLayer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(math.random(4, 7), math.random(3, 5)),
+                BackgroundColor3 = colors[math.random(#colors)], BorderSizePixel = 0,
+                Rotation = math.random(0, 360),
+            })
+            create("UICorner", { CornerRadius = UDim.new(0, 2), Parent = pc })
+            local t = 0.7 + math.random() * 0.4
+            tween(pc, ti(t, Enum.EasingStyle.Quint), {
+                Position = UDim2.new(0.5, math.cos(angle) * dist, 0.5, math.sin(angle) * dist * 0.8 + 14),
+                Rotation = pc.Rotation + math.random(-260, 260),
+            })
+            dl(t * 0.6, function() tween(pc, ti(t * 0.8), { BackgroundTransparency = 1 }) end)
+            dl(t * 1.5 + 0.2, function() pc:Destroy() end)
+        end
+    end
+
+    local blurFx
+    local function blur(size)
+        if not SETTINGS.blur then size = 0 end
+        if not blurFx then
+            if size == 0 then return end
+            local ok, e = pcall(function()
+                local x = Instance.new("BlurEffect")
+                x.Name, x.Size = "KeySystemBlur", 0
+                x.Parent = game:GetService("Lighting")
+                return x
+            end)
+            if not ok then return end
+            blurFx = e
+        end
+        tween(blurFx, ti(0.4), { Size = size })
+    end
+
+    local function showOverlay(title, sub)
+        OV.title.Text, OV.sub.Text = title, sub
+        OV.title.TextColor3 = THEME.Text
+        OV.track.Color, OV.track.Transparency = THEME.Muted, 0.75
+        OV.arcStroke.Transparency = 0
+        for _, b in ipairs(OV.bars) do b.f.Visible = false; b.f.Size = UDim2.fromOffset(0, 3) end
+        OV.scale.Scale = 1
+        OV.group.Visible = true
+        tween(OV.group, ti(0.3), { GroupTransparency = 0 })
+        OV.spin:Play()
+        blur(8)
+    end
+    local function hideOverlay()
+        tween(OV.group, ti(0.3), { GroupTransparency = 1 })
+        blur(0)
+        dl(0.35, function()
+            if OV.group.GroupTransparency >= 0.99 then OV.group.Visible = false; OV.spin:Cancel() end
+        end)
+    end
+    local function checkAnim(isAuto)
+        OV.spin:Cancel()
+        OV.title.Text = isAuto and "Saved key found!" or "Correct key!"
+        OV.sub.Text = "Access granted"
+        tween(OV.title, ti(0.3), { TextColor3 = THEME.Success })
+        tween(OV.arcStroke, ti(0.25), { Transparency = 1 })
+        tween(OV.track, ti(0.35), { Color = THEME.Success, Transparency = 0 })
+        OV.scale.Scale = 0.7
+        tween(OV.scale, ti(0.5, Enum.EasingStyle.Back), { Scale = 1 })
+        wt(0.3)
+        for i, b in ipairs(OV.bars) do
+            local t = i == 1 and 0.14 or 0.22
+            b.f.Size = UDim2.fromOffset(0, 3)
+            b.f.Position = UDim2.new(0.5, b.a.X, 0.5, b.a.Y)
+            b.f.Visible = true
+            local mid = (b.a + b.b) / 2
+            tween(b.f, ti(t), { Size = UDim2.fromOffset(b.len, 3), Position = UDim2.new(0.5, mid.X, 0.5, mid.Y) })
+            wt(t)
+        end
+        confetti(isAuto and 12 or 26)
+        wt(isAuto and 0.4 or 0.9)
+    end
+
+    local function open()
+        tween(backdrop, ti(0.5, Enum.EasingStyle.Quad), { BackgroundTransparency = 0.45 })
+        tween(holder, ti(0.65, Enum.EasingStyle.Back), { Size = UDim2.fromOffset(72, 72) })
+        tween(mainStroke, ti(0.5), { Transparency = 0.4 })
+        dl(0.25, function()
+            tween(introLogo, ti(0.5), { ImageTransparency = 0 })
+            tween(introLogo, ti(0.9, Enum.EasingStyle.Elastic), { Size = UDim2.fromOffset(34, 34) })
+            pulseRing(72, 190)
+        end)
+        wt(1.1)
+        tween(holder, ti(0.9, Enum.EasingStyle.Quint), { Size = UDim2.fromOffset(W, H) })
+        tween(mainCorner, ti(0.9), { CornerRadius = UDim.new(0, 16) })
+        tween(decorCorner, ti(0.9), { CornerRadius = UDim.new(0, 16) })
+        dl(0.35, function()
+            tween(shadow, ti(0.7, Enum.EasingStyle.Quad), { ImageTransparency = 0.45 })
+        end)
+        tween(introLogo, ti(0.3), { ImageTransparency = 1, Size = UDim2.fromOffset(60, 60) })
+        tween(decorGroup, ti(0.8, Enum.EasingStyle.Quad), { GroupTransparency = 0 })
+        tween(mainStroke, ti(0.8), { Transparency = 0.1 })
+        wt(0.45)
+        local fullSubtitle = CONFIG.Subtitle
+        subtitleLabel.Text = ""
+        sectionsIn()
+        task.spawn(function()
+            wt(0.3)
+            for i = 1, #fullSubtitle do
+                subtitleLabel.Text = fullSubtitle:sub(1, i)
+                wt(0.03)
+            end
+        end)
+        wt(0.7)
+        ready = true
+        tabShow()
+    end
+
+    local function shake()
+        tween(mainStroke, T_FAST, { Color = THEME.Danger, Transparency = 0 })
+        dl(0.6, function() tween(mainStroke, ti(0.4), { Color = THEME.Stroke, Transparency = 0.1 }) end)
+        if not SETTINGS.shake then return end
+        local base = holder.Position
+        for _, dx in ipairs({ -10, 9, -6, 5, -2, 0 }) do
+            tween(holder, TweenInfo.new(0.04 * SPEED), { Position = base + UDim2.fromOffset(dx, 0) })
+            wt(0.04)
+        end
+        holder.Position = base
+    end
+
+    local function finish()
+        alive = false
+        if blurFx then blurFx:Destroy() end
+        for _, c in ipairs(dragConns) do pcall(function() c:Disconnect() end) end
+        wt(0.05)
+        gui:Destroy()
+    end
+
+    local function close()
+        if not ready then return end
+        ready = false
+        sectionsOut()
+        tween(shadow, ti(0.3, Enum.EasingStyle.Quad), { ImageTransparency = 1 })
+        wt(0.35)
+        tween(decorGroup, ti(0.3, Enum.EasingStyle.Quad), { GroupTransparency = 1 })
+        tween(introLogo, ti(0.5, Enum.EasingStyle.Back), { ImageTransparency = 0, Size = UDim2.fromOffset(34, 34) })
+        tween(holder, ti(0.7, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut), {
+            Size = UDim2.fromOffset(72, 72),
+        })
+        tween(mainCorner, ti(0.7), { CornerRadius = UDim.new(0, 36) })
+        tween(decorCorner, ti(0.7), { CornerRadius = UDim.new(0, 36) })
+        wt(0.7)
+        pulseRing(72, 180)
+        wt(0.35)
+        tween(backdrop, ti(0.35, Enum.EasingStyle.Quad), { BackgroundTransparency = 1 })
+        tween(shadow, ti(0.3), { ImageTransparency = 1 })
+        tween(mainStroke, ti(0.3), { Transparency = 1 })
+        tween(introLogo, ti(0.3), { ImageTransparency = 1 })
+        tween(holder, ti(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
+            Size = UDim2.fromOffset(0, 0),
+        })
+        wt(0.45)
+        finish()
+    end
+
+    local function success()
+        ready = false
+        sectionsOut()
+        hideOverlay()
+        pulseRing(60, 200)
+        wt(0.45)
+        tween(decorGroup, ti(0.3, Enum.EasingStyle.Quad), { GroupTransparency = 1 })
+        tween(backdrop, ti(0.5, Enum.EasingStyle.Quad), { BackgroundTransparency = 1 })
+        tween(holder, ti(0.75, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut), {
+            Size = UDim2.fromOffset(260, 52),
+            Position = UDim2.new(0.5, 0, 0, 16 + 26),
+        })
+        tween(mainCorner, ti(0.75), { CornerRadius = UDim.new(0, 26) })
+        tween(decorCorner, ti(0.75), { CornerRadius = UDim.new(0, 26) })
+        tween(shadow, ti(0.3, Enum.EasingStyle.Quad), { ImageTransparency = 1 })
+        dl(0.35, function()
+            tween(islandContent, ti(0.35), { GroupTransparency = 0 })
+        end)
+        dl(0.55, function()
+            badge.Size = UDim2.fromOffset(20, 20)
+            badge.Position = UDim2.fromOffset(16, 16)
+            tween(badge, ti(0.5, Enum.EasingStyle.Back), {
+                Size = UDim2.fromOffset(32, 32), Position = UDim2.fromOffset(10, 10),
+            })
+        end)
+        wt(2.2)
+        tween(islandContent, ti(0.2), { GroupTransparency = 1 })
+        tween(holder, ti(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+            Size = UDim2.fromOffset(52, 52),
+        })
+        tween(mainCorner, ti(0.35), { CornerRadius = UDim.new(0, 26) })
+        wt(0.3)
+        tween(shadow, ti(0.25), { ImageTransparency = 1 })
+        tween(mainStroke, ti(0.25), { Transparency = 1 })
+        tween(holder, ti(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
+            Size = UDim2.fromOffset(0, 0),
+        })
+        wt(0.4)
+        finish()
+    end
+
+    task.spawn(function()
+        local t = 0
+        while alive and gui.Parent do
+            t += 1 / 30
+            logoGlow.ImageTransparency = 0.9 + math.sin(t * 2) * 0.05
+            logoScale.Scale = 1 + math.sin(t * 1.5) * 0.03
+            decorA.ImageTransparency = 0.9 + math.sin(t * 0.8) * 0.03
+            decorB.ImageTransparency = 0.88 + math.cos(t * 0.8) * 0.03
+            for i, g in ipairs(DECOR_GRADS) do
+                if g.Parent then g.Rotation = (g.Rotation + (i % 2 == 0 and 0.35 or -0.35)) % 360 end
+            end
+            task.wait(1 / 30)
+        end
+    end)
+
+    table.insert(dragConns, RS.RenderStepped:Connect(function(dt)
+        if not alive then return end
+        borderGrad.Rotation = (borderGrad.Rotation + dt * 220) % 360
+    end))
+
+    table.insert(dragConns, RS.RenderStepped:Connect(function()
+        if not alive or not UserInputService.MouseEnabled then return end
+        local target = UDim2.fromOffset(0, 0)
+        if SETTINGS.parallax then
+            local m = UserInputService:GetMouseLocation()
+            local c = holder.AbsolutePosition + holder.AbsoluteSize / 2
+            local dx = math.clamp((m.X - c.X) / 400, -1, 1)
+            local dy = math.clamp((m.Y - c.Y) / 300, -1, 1)
+            target = UDim2.fromOffset(dx * -8, dy * -6)
+        end
+        decorGroup.Position = decorGroup.Position:Lerp(target, 0.08)
+    end))
+
+    do
+        local PW2, PH2 = 212, 262
+        local panel = create("CanvasGroup", {
+            Parent = main, AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromOffset(W - 12, 58),
+            Size = UDim2.fromOffset(PW2, PH2), BackgroundColor3 = THEME.Card, BorderSizePixel = 0,
+            GroupTransparency = 1, Visible = false, ZIndex = 12,
+        })
+        create("UICorner", { CornerRadius = UDim.new(0, 12), Parent = panel })
+        create("UIStroke", { Color = THEME.Stroke, Thickness = 1, Parent = panel })
+        local pScale = create("UIScale", { Parent = panel, Scale = 0.92 })
+        create("TextLabel", {
+            Parent = panel, Position = UDim2.fromOffset(14, 10), Size = UDim2.fromOffset(120, 16),
+            BackgroundTransparency = 1, Text = "Themes", TextColor3 = THEME.Text, TextSize = 13,
+            Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left,
+        })
+        local countLbl = create("TextLabel", {
+            Parent = panel, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 11),
+            Size = UDim2.fromOffset(70, 14), BackgroundTransparency = 1, Text = "", TextColor3 = THEME.Muted,
+            TextSize = 10, Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Right,
+        })
+        local scroll = create("ScrollingFrame", {
+            Parent = panel, Position = UDim2.fromOffset(0, 34), Size = UDim2.fromOffset(PW2, PH2 - 40),
+            BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2,
+            ScrollBarImageColor3 = THEME.Muted, ScrollBarImageTransparency = 0.5,
+            CanvasSize = UDim2.fromOffset(0, 0), ElasticBehavior = Enum.ElasticBehavior.Never,
+            VerticalScrollBarInset = Enum.ScrollBarInset.None,
+        })
+        local ITEM_W, ITEM_H, GAP2 = 94, 44, 6
+        local items = {}
+        for idx, name in ipairs(THEME_ORDER) do
+            local th = THEMES[name]
+            local col, row = (idx - 1) % 2, math.floor((idx - 1) / 2)
+            local btn = create("TextButton", {
+                Parent = scroll, Position = UDim2.fromOffset(10 + col * (ITEM_W + GAP2), 4 + row * (ITEM_H + GAP2)),
+                Size = UDim2.fromOffset(ITEM_W, ITEM_H), Text = "", AutoButtonColor = false, BorderSizePixel = 0,
+            })
+            btn.BackgroundColor3 = th.Background
+            create("UICorner", { CornerRadius = UDim.new(0, 9), Parent = btn })
+            local st = create("UIStroke", { Thickness = 1, Parent = btn })
+            st.Color = th.Stroke
+            local sc = create("UIScale", { Parent = btn })
+            local lab = create("TextLabel", {
+                Parent = btn, Position = UDim2.fromOffset(8, 5), Size = UDim2.fromOffset(ITEM_W - 16, 14),
+                BackgroundTransparency = 1, Text = name, TextSize = 11, Font = Enum.Font.GothamBold,
+                TextXAlignment = Enum.TextXAlignment.Left,
+            })
+            lab.TextColor3 = th.Text
+            for k, key in ipairs({ "Accent", "Submit", "Success", "Warn" }) do
+                local dot = create("Frame", {
+                    Parent = btn, Position = UDim2.fromOffset(8 + (k - 1) * 14, 26), Size = UDim2.fromOffset(10, 10),
+                    BorderSizePixel = 0,
+                })
+                dot.BackgroundColor3 = th[key]
+                create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = dot })
+            end
+            local tick = create("Frame", {
+                Parent = btn, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, -13, 1, -13),
+                Size = UDim2.fromOffset(0, 0), BorderSizePixel = 0,
+            })
+            tick.BackgroundColor3 = th.Accent
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = tick })
+            items[idx] = { btn = btn, st = st, sc = sc, tick = tick, th = th, name = name, base = btn.Position }
+
+            btn.MouseEnter:Connect(function()
+                tween(sc, ti(0.25, Enum.EasingStyle.Back), { Scale = 1.06 })
+                tween(st, T_FAST, { Color = th.Accent })
+            end)
+            btn.MouseLeave:Connect(function()
+                tween(sc, ti(0.25), { Scale = 1 })
+                if SETTINGS.theme ~= name then tween(st, T_FAST, { Color = th.Stroke }) end
+            end)
+        end
+        local rows = math.ceil(#THEME_ORDER / 2)
+        scroll.CanvasSize = UDim2.fromOffset(0, 8 + rows * (ITEM_H + GAP2))
+        countLbl.Text = #THEME_ORDER .. " themes"
+
+        local function markSelected()
+            for _, it in ipairs(items) do
+                local on = SETTINGS.theme == it.name
+                tween(it.st, ti(0.3), { Color = on and it.th.Accent or it.th.Stroke, Thickness = on and 2 or 1 })
+                tween(it.tick, ti(0.4, Enum.EasingStyle.Back), { Size = on and UDim2.fromOffset(10, 10) or UDim2.fromOffset(0, 0) })
+            end
+        end
+
+        local isOpen, busyAnim = false, false
+        local function setPanel(state)
+            if state == isOpen then return end
+            isOpen = state
+            tween(moonHolder, ti(0.5, Enum.EasingStyle.Quint), { Rotation = state and 180 or 0 })
+            if state then
+                panel.Visible = true
+                panel.Position = UDim2.fromOffset(W - 12, 68)
+                tween(panel, ti(0.45, Enum.EasingStyle.Quint), { Position = UDim2.fromOffset(W - 12, 58), GroupTransparency = 0 })
+                tween(pScale, ti(0.5, Enum.EasingStyle.Back), { Scale = 1 })
+                markSelected()
+                for i2, it in ipairs(items) do
+                    it.btn.Position = it.base + UDim2.fromOffset(0, 10)
+                    it.sc.Scale = 0.85
+                    dl(0.08 + i2 * 0.035, function()
+                        if not isOpen then return end
+                        tween(it.btn, ti(0.45, Enum.EasingStyle.Quint), { Position = it.base })
+                        tween(it.sc, ti(0.45, Enum.EasingStyle.Back), { Scale = 1 })
+                    end)
+                end
+            else
+                tween(panel, ti(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.In), { Position = UDim2.fromOffset(W - 12, 66), GroupTransparency = 1 })
+                tween(pScale, ti(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.In), { Scale = 0.94 })
+                dl(0.3, function() if not isOpen then panel.Visible = false end end)
+            end
+        end
+        S.closeThemes = function() setPanel(false) end
+
+        for _, it in ipairs(items) do
+            it.btn.MouseButton1Click:Connect(function()
+                if not ready or busy or busyAnim or SETTINGS.theme == it.name then return end
+                busyAnim = true
+                pulseRing(60, 560)
+                applyThemeColors(it.name, 1.1)
+                markSelected()
+                if S.refreshToggles then S.refreshToggles() end
+                island("Theme: " .. it.name, it.th.Accent)
+                dl(1.2, function() busyAnim = false end)
+            end)
+        end
+
+        moonBtn.MouseButton1Click:Connect(function()
+            if not ready or busy then return end
+            setPanel(not isOpen)
+        end)
+        table.insert(dragConns, UserInputService.InputBegan:Connect(function(input)
+            if not isOpen then return end
+            local k = input.UserInputType
+            if k ~= Enum.UserInputType.MouseButton1 and k ~= Enum.UserInputType.Touch then return end
+            local pos = input.Position
+            local function inside(g)
+                local a, sz = g.AbsolutePosition, g.AbsoluteSize
+                return pos.X >= a.X and pos.X <= a.X + sz.X and pos.Y >= a.Y and pos.Y <= a.Y + sz.Y
+            end
+            if not inside(panel) and not inside(moonBtn) then setPanel(false) end
+        end))
+    end
+
+    local function setBusy(state, keep)
+        busy = state
+        flags.busy = state
+        updateBorder()
+        if state then
+            if S.collapse then S.collapse() end
+            if S.closeThemes then S.closeThemes() end
+            showOverlay("Verifying key", "Contacting server...")
+        elseif not keep then
+            hideOverlay()
+        end
+        if state then
+            task.spawn(function()
+                sweepBar.BackgroundTransparency = 0
+                while busy and sweepBar.Parent do
+                    sweepBar.Position = UDim2.fromScale(-0.4, 0)
+                    tween(sweepBar, ti(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {
+                        Position = UDim2.fromScale(1, 0),
+                    })
+                    wt(0.85)
+                end
+                if sweepBar.Parent then sweepBar.BackgroundTransparency = 1 end
+            end)
+            task.spawn(function()
+                local n = 0
+                while busy and verifyLabel.Parent do
+                    n = n % 3 + 1
+                    verifyLabel.Text = "Verifying" .. string.rep(".", n)
+                    wt(0.3)
+                end
+                if verifyLabel.Parent then verifyLabel.Text = "Verify" end
+            end)
+        end
+    end
+
+    return {
+        Gui = gui, KeyBox = keyBox, KeyStroke = keyStroke,
+        SetStatus = setStatus, Island = island,
+        Open = open, Close = close, Success = success, Shake = shake,
+        SetBusy = setBusy,
+        IsBusy = function() return busy end,
+        IsReady = function() return ready end,
+        GetLinkBtn = getLinkBtn, GetLinkLabel = getLinkLabel,
+        VerifyBtn = verifyBtn, VerifyLabel = verifyLabel,
+        CloseBtn = closeBtn,
+        SideBtn = sideBtn, SetKeyValid = setKeyValid, RefreshStats = refreshStats,
+        CheckAnim = checkAnim,
+    }
+end
+
+local CALLBACKS = { Callback = true }
+local function applyConfig(options)
+    for k, v in pairs(options or {}) do
+        local default = CONFIG[k]
+        local expected = CALLBACKS[k] and "function" or type(default)
+        if default == nil then
+            warn("[KeySystem] unknown config: " .. tostring(k))
+        elseif type(v) ~= expected then
+            warn(("[KeySystem] config %s must be a %s"):format(k, expected))
+        else
+            CONFIG[k] = v
+        end
+    end
+end
+
+function KeySystem:Start(options)
+    if State.started then return self end
+    State.started = true
+    applyConfig(options)
+    loadStats()
+    loadSettings()
+    setupProviders(CONFIG.KeySystem)
+
+    local ui = buildUI()
+    local finished = false
+    local fails, lockedUntil = 0, 0
+
+    local function attemptVerify(key, isAuto)
+        if finished or ui.IsBusy() or not ui.IsReady() then return false end
+        if os.clock() < lockedUntil then
+            ui.Island(("Too many attempts. Wait %ds"):format(math.ceil(lockedUntil - os.clock())), THEME.Warn)
+            task.spawn(ui.Shake)
+            return false
+        end
+        key = tostring(key or ""):gsub("%s+", "")
+
+        if key == "" then
+            ui.SetStatus("Please enter a key", THEME.Warn)
+            ui.Island("Please enter a key", THEME.Warn)
+            task.spawn(ui.Shake)
+            return false
+        end
+
+        ui.SetBusy(true)
+        ui.SetStatus(isAuto and "Checking saved key..." or "Verifying key...", THEME.Info)
+
+        local t0 = os.clock()
+        local result = validateKey(key)
+        local el = os.clock() - t0
+        if el < 0.9 then task.wait(0.9 - el) end
+        ui.SetBusy(false, result.success)
+
+        if result.success then
+            finished = true
+            saveKey(key)
+            STATS.valid += 1
+            STATS.last = os.time()
+            addLog(true, isAuto and "Saved key accepted" or "Key verified")
+            ui.RefreshStats()
+            ui.SetKeyValid()
+            State.currentKey = key
+            State.isWhitelisted = true
+
+            ui.SetStatus("Success! Welcome", THEME.Success)
+            tween(ui.KeyStroke, T_FAST, { Color = THEME.Success, Thickness = 1.5 })
+            ui.CheckAnim(isAuto)
+            task.spawn(ui.Success)
+            if CONFIG.Callback then task.spawn(CONFIG.Callback, key) end
+            return true
+        else
+            local shown = result.message
+            if not result.network then
+                local left = CONFIG.MaxAttempts - fails - 1
+                if left > 0 then shown = shown .. " (" .. left .. " left)" end
+            end
+            ui.SetStatus(shown, THEME.Danger)
+            tween(ui.KeyStroke, T_FAST, { Color = THEME.Danger, Thickness = 1.5 })
+            ui.Island(shown, THEME.Danger)
+            if isAuto and not result.network then ui.KeyBox.Text = "" end
+            task.spawn(ui.Shake)
+            if tostring(result.message):lower():find("expir") then
+                STATS.expired += 1
+                saveStats()
+            end
+            addLog(false, result.network and "Connection failed" or tostring(result.message))
+            ui.RefreshStats()
+            if not result.network then
+                deleteSavedKey()
+                fails += 1
+                if fails >= CONFIG.MaxAttempts then
+                    fails = 0
+                    lockedUntil = os.clock() + CONFIG.Cooldown
+                    task.spawn(function()
+                        for i = CONFIG.Cooldown, 1, -1 do
+                            if finished then return end
+                            ui.VerifyLabel.Text = "Wait " .. i .. "s"
+                            task.wait(1)
+                        end
+                        ui.VerifyLabel.Text = "Verify"
+                    end)
+                end
+            end
+            return false
+        end
+    end
+
+    ui.CloseBtn.MouseButton1Click:Connect(function()
+        if finished or ui.IsBusy() then return end
+        finished = true
+        State.closed = true
+        task.spawn(ui.Close)
+    end)
+
+    local fetchingLink = false
+    ui.GetLinkBtn.MouseButton1Click:Connect(function()
+        if finished or fetchingLink or not ui.IsReady() then return end
+        fetchingLink = true
+        ui.GetLinkLabel.Text = "Loading..."
+        task.spawn(function()
+            local link, reason = getKeyLink()
+            fetchingLink = false
+            if finished or not ui.GetLinkLabel.Parent then return end
+            if link then
+                copyToClipboard(link)
+                ui.SetStatus("Key link copied to clipboard", THEME.Success)
+                ui.Island("Key link copied to clipboard", THEME.Success)
+                ui.GetLinkLabel.Text = "Copied!"
+            else
+                ui.Island(reason, THEME.Warn)
+                ui.GetLinkLabel.Text = "Get Key"
+            end
+            dl(1.6, function()
+                if ui.GetLinkLabel.Parent and not fetchingLink then ui.GetLinkLabel.Text = "Get Key" end
+            end)
+        end)
+    end)
+
+    ui.VerifyBtn.MouseButton1Click:Connect(function()
+        attemptVerify(ui.KeyBox.Text, false)
+    end)
+
+    ui.KeyBox.FocusLost:Connect(function(enterPressed)
+        if enterPressed then attemptVerify(ui.KeyBox.Text, false) end
+    end)
+
+    ui.KeyBox:GetPropertyChangedSignal("Text"):Connect(function()
+        if not ui.IsBusy() and not finished then
+            tween(ui.KeyStroke, T_FAST, { Color = THEME.Accent })
+        end
+    end)
+
+    ui.Open()
+    local savedKey = readSavedKey()
+    if savedKey and not finished then
+        ui.KeyBox.Text = savedKey
+        wt(0.2)
+        attemptVerify(savedKey, true)
+    end
+    return self
+end
+
+function KeySystem:WaitForWhitelist()
+    repeat task.wait() until State.isWhitelisted or State.closed
+    if not State.isWhitelisted then return nil end
+    return { key = State.currentKey }
+end
+
+function KeySystem:IsWhitelisted() return State.isWhitelisted end
+
+return KeySystem
